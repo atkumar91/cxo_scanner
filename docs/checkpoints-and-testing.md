@@ -44,6 +44,10 @@ Archived records are ignored like Off.
 write "Scanner status" (and "Check method" for audit) back to Airtable (`app/api/lab/promote`).
 Rule of thumb used so far: promote to Live once it's right on the test stores, keep Draft otherwise.
 
+Under 90%? Teach it: on a mismatch, "Teach the AI" saves a cropped example with the correct answer and why
+(max 3). "Measure" on the lab home re-judges the checkpoint with and without them and keeps them only when the
+score goes up; the row then shows "examples 2/3 · on · 62% → 81%".
+
 ## Test stores
 32 stores the full report was run on (Nov 2026): `docs/test-stores.csv`, with the last outcome and known issues.
 Open a report: `https://cxo.studio/scan/report?id=<report id>`.

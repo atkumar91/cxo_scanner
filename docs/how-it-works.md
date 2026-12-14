@@ -168,7 +168,17 @@ flowchart TD
   L --> ACC[Accuracy per checkpoint]
   ACC -->|90%+ on 5 stores, 3 if Measured| LIVE[Louis promotes to Live<br/>/api/lab/promote → Airtable]
   D -->|rule unclear| RW[Rewrite rule in Airtable<br/>re-judge, no new scan]
+  L -->|Teach the AI: crop + answer + why| EX[Teaching examples<br/>max 3 per checkpoint]
+  EX -->|Measure: with vs without| ACC
+  EX -->|on only if it helped, under 90%| JUDGE[Judge shows them to the AI]
 ```
+
+- Teaching examples (`lib/scanV2/examples.ts`): on a lab scan, "Teach the AI" crops a screenshot into an example
+  with the correct answer and one line why (max 3 per checkpoint, ≤ 768 px, ≤ 150 KB), stored in the lab bucket
+  under `teach/<checkpoint>` (never Airtable's customer-facing "Examples"). "Measure" on the lab home judges the
+  checkpoint again on its labelled scans with and without them (estimate first; costs tokens); they turn on only
+  when the checkpoint was under 90% and agreement went up. Active examples go into the main judge's request for
+  that checkpoint (`lib/lab/teach.ts`, cached 10 min); not the double check or the second judge.
 
 - Storage: Supabase bucket `test-scans` (screenshots, evidence, answers, labels). Only test scans send
   their lab id back to the results page (a lab id there means test mode: everything unlocked).

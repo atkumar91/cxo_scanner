@@ -3,6 +3,20 @@
 What changed, why, and how to undo it. Newest first. Rules, accuracy and lessons per checkpoint are in
 `knowledge/checkpoints/` (nightly snapshot); this file is for decisions about the engine and the offer.
 
+## 14 Dec 2026: teach the AI with past corrections (branch `feat/teach-with-examples`, not merged)
+
+ClickUp subtask 7. Specs: `docs/superpowers/specs/2026-12-14-examples-*.md`.
+
+- **Why:** Louis's corrections are the best teaching material: 1 to 3 real examples per checkpoint ("this
+  screenshot = fail, because …") instead of ever longer rules.
+- **What:** "Teach the AI" on a lab screenshot saves a cropped example with the correct answer and one line why
+  (max 3 per checkpoint, small crops, lab bucket only). "Measure" judges the checkpoint again on its labelled lab
+  scans with and without the examples and turns them on only when it was under 90% and agreement went up. Active
+  examples go into the main judge's request for that checkpoint. The lab home shows "examples n/3 · on · before →
+  after".
+- **Cost:** nothing changes until a set is measured and on; measuring is ~2 AI calls per labelled scan (max 40).
+- **Undo:** turn a set off in the lab (instant), or revert the branch.
+
 ## 8 Dec 2026: launch on LinkedIn
 
 ### Paid report hidden from the public
