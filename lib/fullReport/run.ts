@@ -16,6 +16,8 @@ import { areaOf, type ReportArea } from './areas'
 import { previews, selfOrigin } from '@/lib/scanJobs/runServer'
 import { resultsEmailFor } from '@/lib/scanJobs/finish'
 import { sendEmail } from '@/lib/email/send'
+import { ALERT_TO, failAndAlert } from '@/lib/scanJobs/alert'
+import { isTestAlert } from '@/lib/scanJobs/alertCore'
 import { firstLinkedProduct, pickReportPages, type ReportPageKey } from './pages'
 
 const api = (p: string) => `${selfOrigin()}/scan/api${p}`
@@ -50,8 +52,8 @@ export async function kickoff(parent: ScanJob): Promise<void> {
     await Promise.all(pages.map((p) => startPageJob(parent, p.key, p.url, p.how || '')))
   } catch (e) {
     console.error('[report] kickoff failed', e)
-    await failJob(parent.id, e instanceof Error ? e.message : 'kickoff failed', 'resolve') // picking the pages
-    await alertTeam(parent, [`The report could not start: ${e instanceof Error ? e.message : 'kickoff failed'}`])
+    // picking the pages
+    await failAndAlert(parent, `The report could not start: ${e instanceof Error ? e.message : 'kickoff failed'}`, 'resolve')
   }
 }
 
@@ -217,8 +219,7 @@ export async function finalize(parentScanId: string): Promise<void> {
   await setStep(parent.id, 'finalize')
   const ok = pages.filter((j) => j.status === 'done')
   if (!ok.length) {
-    await failJob(parent.id, 'every page failed')
-    await alertTeam(parent, [`The whole report failed: no page could be scanned.`, ...pages.map((j) => `${j.answers?.page}: ${j.error || 'failed'}`)])
+    await failAndAlert(parent, 'every page failed: no page could be scanned', 'finalize', pages.map((j) => `${j.answers?.page} (${j.step || 'unknown step'}): ${j.error || 'failed'}`))
     return
   }
   const order = (k?: string) => AREA_ORDER.indexOf((k || 'product') as ReportPageKey)
@@ -269,10 +270,9 @@ async function reportProblems(pages: ScanJob[]): Promise<string[]> {
   return out
 }
 
-/** Email the team inbox (FEEDBACK_TO, else EMAIL_REPLY_TO) about a report that needs a human look. */
+/** Email info@cxo.studio about a report that finished but needs a human look (failures: failAndAlert). */
 async function alertTeam(parent: ScanJob, problems: string[]): Promise<void> {
-  const to = process.env.FEEDBACK_TO || process.env.EMAIL_REPLY_TO
-  if (!to) return
+  const to = ALERT_TO
   const paid = /^report_cs_live_/.test(parent.scan_id) ? 'PAID' : /^report_cs_test_/.test(parent.scan_id) ? 'sandbox order' : 'test report'
   let store = parent.url
   try { store = new URL(/^https?:/i.test(store) ? store : `https://${store}`).hostname.replace(/^www\./, '') } catch { /* keep */ }
@@ -280,7 +280,7 @@ async function alertTeam(parent: ScanJob, problems: string[]): Promise<void> {
   const esc = (x: string) => x.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
   const res = await sendEmail({
     to, replyTo: parent.email,
-    subject: `Report needs a look · ${store} · ${paid}`,
+    subject: `${isTestAlert(parent) ? '[TEST] ' : ''}Report needs a look · ${store} · ${paid}`,
     text: [`${store} (${paid}) needs a human look:`, '', ...problems.map((p) => `- ${p}`), '', `Report: ${link}`, 'Reply to this email to write to the buyer.'].join('\n'),
     html: `<p><b>${esc(store)}</b> (${esc(paid)}) needs a human look:</p><ul>${problems.map((p) => `<li>${esc(p)}</li>`).join('')}</ul><p><a href="${esc(link)}">Open the report</a><br>Reply to this email to write to the buyer.</p>`,
   }).catch((e) => ({ sent: false, error: String(e) }))
@@ -318,8 +318,7 @@ export async function sweepStuckReports(): Promise<string[]> {
     if (!parent || parent.status === 'done' || parent.status === 'failed') continue
     if (!pages.length) {
       // kickoff died before creating any page
-      await failJob(parent.id, 'never started (no page after 8 minutes)')
-      await alertTeam(parent, ['The report never started: no page was created within 8 minutes.'])
+      await failAndAlert(parent, 'never started (no page after 8 minutes)', 'resolve')
       out.push(`report ${p} never started`)
       continue
     }

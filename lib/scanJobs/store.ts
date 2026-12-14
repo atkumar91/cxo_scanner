@@ -1,7 +1,7 @@
 // Scan jobs (public.scan_jobs, see supabase/scan_jobs.sql). Server only, service role.
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { noStoreFetch } from '@/lib/supabaseFetch'
-import { stepWriter, type JobStep } from './steps'
+import { isMissingColumnError, stepWriter, type JobStep } from './steps'
 
 // background scans (lib/scanJobs/background) also pass through: capturing → captured → judging
 export type JobStatus = 'running' | 'server' | 'done' | 'failed' | 'capturing' | 'captured' | 'judging'
@@ -45,6 +45,7 @@ export type ScanJob = {
   snapshot: ScanSnapshot | null
   emailed_at: string | null
   error: string | null
+  updated_at?: string
   // supabase/scan_jobs_reliability.sql: absent until that migration is run
   step?: JobStep | null
   attempts?: number
@@ -107,10 +108,13 @@ export async function setStep(id: string, step: JobStep): Promise<void> {
   await steps.setStep(id, step)
 }
 
-export async function failJob(id: string, message: string, step?: JobStep): Promise<void> {
-  await db().from(T).update({ status: 'failed', error: message.slice(0, 500), updated_at: new Date().toISOString() }).eq('id', id).neq('status', 'done')
+/** Fail the job with a reason. Returns the failed job, or null if it was already done (nothing changed). */
+export async function failJob(id: string, message: string, step?: JobStep): Promise<ScanJob | null> {
+  const { data, error } = await db().from(T).update({ status: 'failed', error: message.slice(0, 500), updated_at: new Date().toISOString() }).eq('id', id).neq('status', 'done').select('*').maybeSingle()
+  if (error) console.warn(`[scan-job] fail not saved ${id}: ${error.message}`)
   // where it failed, in its own write so a missing step column can't stop the failure above
   if (step) await steps.failedStep(id, step)
+  return (data as ScanJob) || null
 }
 
 /** Mark the email as sent; false if it was already sent (so it goes out once). */
@@ -118,6 +122,28 @@ export async function markEmailed(id: string): Promise<boolean> {
   const { data, error } = await db().from(T).update({ emailed_at: new Date().toISOString() }).eq('id', id).is('emailed_at', null).select('id').maybeSingle()
   if (error) throw new Error(error.message)
   return Boolean(data)
+}
+
+let alertedColumnMissing = false
+
+/**
+ * Claim the one failure alert for this job: true the first time only (scan_jobs.alerted_at).
+ * Doesn't touch updated_at (the stuck-job sweeper reads it). Without the column (migration not run)
+ * or on a database error it logs and returns true: an alert sent twice beats an alert never sent.
+ */
+export async function markAlerted(id: string): Promise<boolean> {
+  if (alertedColumnMissing) return true
+  try {
+    const { data, error } = await db().from(T).update({ alerted_at: new Date().toISOString() }).eq('id', id).is('alerted_at', null).select('id').maybeSingle()
+    if (!error) return Boolean(data)
+    if (isMissingColumnError(error.message)) {
+      alertedColumnMissing = true
+      console.warn(`[scan-job] alerted_at missing: run supabase/scan_jobs_reliability.sql (${error.message})`)
+    } else console.warn(`[scan-job] alert claim failed ${id}: ${error.message}`)
+  } catch (e) {
+    console.warn(`[scan-job] alert claim failed ${id}: ${e instanceof Error ? e.message : String(e)}`)
+  }
+  return true
 }
 
 /** Every job whose scan_id starts with `prefix` (the pages of a full report), oldest first. */

@@ -9,9 +9,10 @@
 // full test scans with Draft checkpoints. CXO studio's other addresses go through it, like customers.
 import { randomUUID } from 'crypto'
 import { selfOrigin } from './runServer'
-import { createJob, completeJob, failJob, getJob, markEmailed, mergeAnswers, moveStatus, setJobEmail, setStep, updateDoneSnapshot, type ScanJob, type ScanSnapshot } from './store'
+import { createJob, completeJob, getJob, markEmailed, mergeAnswers, moveStatus, setJobEmail, setStep, updateDoneSnapshot, type ScanJob, type ScanSnapshot } from './store'
 import type { JobStep } from './steps'
 import { resultsEmailFor } from './finish'
+import { failAndAlert } from './alert'
 import { deleteEvidence } from './evidence'
 import { detectPageTypeFromUrl } from '@/lib/conversionCheckpoints/pageType'
 import { reportEligibility } from '@/lib/fullReport/eligible'
@@ -65,13 +66,13 @@ export async function captureInBackground(job: ScanJob): Promise<void> {
       lastErr = d.error || `capture ${res.status}`
       if (res.status === 422) break // the page can't be scanned: retrying won't help
     }
-    if (lastErr) return failJob(job.id, lastErr, 'capture')
+    if (lastErr) return failAndAlert(job, lastErr, 'capture')
     await moveStatus(job.id, 'capturing', 'captured')
     const fresh = await getJob(job.id)
     if (fresh?.answers?.judge) await judgeInBackground(fresh)
   } catch (e) {
     console.error('[bg-scan] capture failed', job.id, e)
-    await failJob(job.id, e instanceof Error ? e.message : String(e), step)
+    await failAndAlert(job, e instanceof Error ? e.message : String(e), step)
   }
 }
 
@@ -108,7 +109,7 @@ export async function runInBackground(job: ScanJob): Promise<void> {
       if (res.status === 422) break // the page can't be scanned: retrying won't help
     }
     // one call captures and judges: a 422 is the page that can't be captured, anything else the judge
-    if (!Array.isArray(data.results) || !data.results.length) return failJob(job.id, data.error || `scan ${status}`, status === 422 ? 'capture' : 'judge')
+    if (!Array.isArray(data.results) || !data.results.length) return failAndAlert(job, data.error || `scan ${status}`, status === 422 ? 'capture' : 'judge')
     step = 'judge'
     await setStep(job.id, 'judge')
     let results = data.results
@@ -131,7 +132,7 @@ export async function runInBackground(job: ScanJob): Promise<void> {
     if (done && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(done.email)) await sendResultsOnce(done)
   } catch (e) {
     console.error('[bg-scan] scan failed', job.id, e)
-    await failJob(job.id, e instanceof Error ? e.message : String(e), step)
+    await failAndAlert(job, e instanceof Error ? e.message : String(e), step)
   }
 }
 
@@ -156,7 +157,7 @@ export async function judgeInBackground(job: ScanJob): Promise<void> {
       if (res.ok && Array.isArray(data.results)) break
       if (res.status === 409 || res.status === 422) break
     }
-    if (!Array.isArray(data.results) || !data.results.length) return failJob(job.id, data.error || 'judge failed', 'judge')
+    if (!Array.isArray(data.results) || !data.results.length) return failAndAlert(job, data.error || 'judge failed', 'judge')
     let results = data.results
     try {
       const c = await fetch(api('/scan/combine'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ results }) })
@@ -175,7 +176,7 @@ export async function judgeInBackground(job: ScanJob): Promise<void> {
     if (done && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(done.email)) await sendResultsOnce(done)
   } catch (e) {
     console.error('[bg-scan] judge failed', job.id, e)
-    await failJob(job.id, e instanceof Error ? e.message : String(e), 'judge')
+    await failAndAlert(job, e instanceof Error ? e.message : String(e), 'judge')
   }
 }
 
