@@ -1,5 +1,5 @@
 // The server finishes a scan whose browser went quiet (tab closed, phone locked, app switched).
-import { claimForServer, failJob, getJob } from './store'
+import { claimForServer, failJob, getJob, setStep } from './store'
 import { runScanOnServer } from './runServer'
 import { finishJob } from './finish'
 
@@ -10,13 +10,15 @@ export async function takeOver(id: string, quietSeconds: number): Promise<boolea
   const job = await claimForServer(id, quietSeconds)
   if (!job) return false
   console.log('[scan-job] server takes over', id, job.url)
+  await setStep(id, 'capture')
   try {
     const snap = await runScanOnServer(job)
+    await setStep(id, 'email')
     const r = await finishJob(job, snap)
     console.log('[scan-job] server finished', id, r)
   } catch (e) {
     console.error('[scan-job] server run failed', id, e)
-    await failJob(id, e instanceof Error ? e.message : 'server run failed')
+    await failJob(id, e instanceof Error ? e.message : 'server run failed', 'capture')
   }
   return true
 }

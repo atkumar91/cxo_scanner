@@ -1,6 +1,7 @@
 // Scan jobs (public.scan_jobs, see supabase/scan_jobs.sql). Server only, service role.
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { noStoreFetch } from '@/lib/supabaseFetch'
+import { stepWriter, type JobStep } from './steps'
 
 // background scans (lib/scanJobs/background) also pass through: capturing → captured → judging
 export type JobStatus = 'running' | 'server' | 'done' | 'failed' | 'capturing' | 'captured' | 'judging'
@@ -44,6 +45,10 @@ export type ScanJob = {
   snapshot: ScanSnapshot | null
   emailed_at: string | null
   error: string | null
+  // supabase/scan_jobs_reliability.sql: absent until that migration is run
+  step?: JobStep | null
+  attempts?: number
+  alerted_at?: string | null
 }
 
 let client: SupabaseClient | null = null
@@ -95,8 +100,17 @@ export async function completeJob(id: string, snapshot: ScanSnapshot): Promise<S
   return (data as ScanJob) || null
 }
 
-export async function failJob(id: string, message: string): Promise<void> {
+const steps = stepWriter(() => db().from(T), (m) => console.warn(m))
+
+/** The job reached `step` (a separate, best-effort write: never throws, skipped before the migration). */
+export async function setStep(id: string, step: JobStep): Promise<void> {
+  await steps.setStep(id, step)
+}
+
+export async function failJob(id: string, message: string, step?: JobStep): Promise<void> {
   await db().from(T).update({ status: 'failed', error: message.slice(0, 500), updated_at: new Date().toISOString() }).eq('id', id).neq('status', 'done')
+  // where it failed, in its own write so a missing step column can't stop the failure above
+  if (step) await steps.failedStep(id, step)
 }
 
 /** Mark the email as sent; false if it was already sent (so it goes out once). */

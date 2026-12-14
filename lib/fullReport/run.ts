@@ -7,7 +7,7 @@
 import { createClient as createStuckClient, type SupabaseClient as StuckClient } from '@supabase/supabase-js'
 import { noStoreFetch as stuckFetch } from '@/lib/supabaseFetch'
 import { createHash, randomUUID } from 'crypto'
-import { completeJob, createJob, failJob, getJob, listJobsByPrefix, markEmailed, saveSnapshot, setJobUrl, type ScanJob, type ScanSnapshot } from '@/lib/scanJobs/store'
+import { completeJob, createJob, failJob, getJob, listJobsByPrefix, markEmailed, saveSnapshot, setJobUrl, setStep, type ScanJob, type ScanSnapshot } from '@/lib/scanJobs/store'
 import { getConversionCheckpointRules } from '@/lib/conversionCheckpoints/getCheckpointRules'
 import { saveImage, signedUrls, type ReportImage } from './images'
 import { visionPins } from './visionPins'
@@ -50,7 +50,7 @@ export async function kickoff(parent: ScanJob): Promise<void> {
     await Promise.all(pages.map((p) => startPageJob(parent, p.key, p.url, p.how || '')))
   } catch (e) {
     console.error('[report] kickoff failed', e)
-    await failJob(parent.id, e instanceof Error ? e.message : 'kickoff failed')
+    await failJob(parent.id, e instanceof Error ? e.message : 'kickoff failed', 'resolve') // picking the pages
     await alertTeam(parent, [`The report could not start: ${e instanceof Error ? e.message : 'kickoff failed'}`])
   }
 }
@@ -62,7 +62,7 @@ export async function startPageJob(parent: ScanJob, key: ReportPageKey, url: str
     answers: { ...(parent.answers || {}), kind: 'report', page: key, how }, origin: parent.origin,
   })
   const r = await fetch(api('/report/page'), { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-report-key': internalKey() }, body: JSON.stringify({ id: child.id }) }).catch(() => null)
-  if (!r || !r.ok) await failJob(child.id, `page start ${r ? r.status : 'failed'}`)
+  if (!r || !r.ok) await failJob(child.id, `page start ${r ? r.status : 'failed'}`, 'capture')
   return child
 }
 
@@ -73,6 +73,7 @@ export function internalKey(): string {
 
 export async function runPage(job: ScanJob): Promise<void> {
   const parentScanId = job.scan_id.split('__')[0]
+  await setStep(job.id, 'capture') // PageSpeed and checkout run inside the same /api/scan call
   try {
     const pageType = job.answers?.page === 'category' ? 'category' : job.answers?.page === 'homepage' ? 'homepage' : 'product'
     const cp = await fetch(api(`/conversion-checkpoints?pageType=${pageType}`))
@@ -126,7 +127,7 @@ export async function runPage(job: ScanJob): Promise<void> {
     await completeJob(job.id, snap)
   } catch (e) {
     console.error('[report] page failed', job.scan_id, e)
-    await failJob(job.id, e instanceof Error ? e.message : 'page failed')
+    await failJob(job.id, e instanceof Error ? e.message : 'page failed', 'capture')
   }
   await finalize(parentScanId)
 }
@@ -137,6 +138,7 @@ type Row = { ruleId: string; ruleTitle: string; reason?: string; passed?: boolea
 export async function locatePage(id: string): Promise<void> {
   const job = await getJob(id)
   if (!job || job.status === 'done' || !job.snapshot) return
+  await setStep(job.id, 'pin')
   const snap = job.snapshot as ReportPageSnapshot
   const parentScanId = job.scan_id.split('__')[0]
   // the second judge runs next to the pins, capped so it never holds the page back
@@ -212,6 +214,7 @@ export async function finalize(parentScanId: string): Promise<void> {
   const parent = all.find((j) => j.scan_id === parentScanId)
   const pages = all.filter((j) => j.scan_id.startsWith(`${parentScanId}__`))
   if (!parent || !pages.length || pages.some((j) => j.status !== 'done' && j.status !== 'failed')) return
+  await setStep(parent.id, 'finalize')
   const ok = pages.filter((j) => j.status === 'done')
   if (!ok.length) {
     await failJob(parent.id, 'every page failed')
@@ -227,6 +230,7 @@ export async function finalize(parentScanId: string): Promise<void> {
   }
   const done = await completeJob(parent.id, snap)
   if (!done || !(await markEmailed(parent.id))) return
+  await setStep(parent.id, 'email')
   const mail = reportEmailFor(done, snap)
   // quiet test reports (batch runs): no "report ready" email, alerts still go out
   const sent = done.answers?.quiet ? { sent: true as const } : await sendEmail({ to: done.email, ...mail })
