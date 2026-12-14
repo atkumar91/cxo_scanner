@@ -1,7 +1,7 @@
 # Handoff: "This looks wrong" flags
 
 Date: 2026-12-14 · Branch: `feat/looks-wrong-flags` (cut from `staging` at `2197b88`, **pushed to origin, no PR**;
-preview: https://cxo-scanner-e8otgx9b1-cxo-studio.vercel.app/scan/run) · ClickUp: [6 | "This looks wrong" button](https://app.clickup.com/t/123yxub0t73), child of
+preview (always the branch's latest build): https://cxo-scanner-git-feat-looks-wrong-flags-cxo-studio.vercel.app/scan/run) · ClickUp: [6 | "This looks wrong" button](https://app.clickup.com/t/123yxub0t73), child of
 [SCANNER | Start here](https://app.clickup.com/t/123yxub0t6y).
 
 Read this, then the plan. Everything below is also in git except the local progress ledger (§9).
@@ -166,11 +166,11 @@ Airtable `API_KEY`, OpenRouter, OpenAI, `LAB_KEY`, `SCAN_SELF_URL`. Lab pages ne
 
 | Branch | Head | Vercel preview |
 |---|---|---|
-| `feat/looks-wrong-flags` | `ab71e08` (code; later commits are docs only) | https://cxo-scanner-e8otgx9b1-cxo-studio.vercel.app/scan/run |
-| `feat/cart-checkout-updates` | `92b1736` | https://cxo-scanner-i32v1jp0b-cxo-studio.vercel.app/scan/run |
+| `feat/looks-wrong-flags` | latest push | https://cxo-scanner-git-feat-looks-wrong-flags-cxo-studio.vercel.app/scan/run |
+| `feat/cart-checkout-updates` | latest push (`92b1736`) | https://cxo-scanner-git-feat-cart-checkout-updates-cxo-studio.vercel.app/scan/run |
 
-Found with `gh api repos/cxostudio/cxo_scanner/deployments?sha=<commit>` → `/deployments/<id>/statuses`
-(`environment_url`). A new push makes a new preview URL; the branch URL pattern is in Vercel.
+These branch addresses follow the branch's newest build. A single build's own address comes from
+`gh api repos/cxostudio/cxo_scanner/deployments?sha=<commit>` → `/deployments/<id>/statuses` (`environment_url`).
 
 What was checked on the flags preview (all GET or refused requests, nothing written):
 - Pages are public: no Vercel login wall (`/scan/run` → 200).
