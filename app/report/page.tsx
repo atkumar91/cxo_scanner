@@ -672,7 +672,7 @@ function FlagWrong({ r, verdict }: { r: Row; verdict: string }) {
   const [msg, setMsg] = useState('')
   if (state === 'sent') return <p className="mt-3 text-[13px] text-[var(--text-muted)]">Thanks. We'll check this one by hand and reply by email.</p>
   if (state === 'idle') return (
-    <button type="button" onClick={() => setState('open')} className="mt-3 text-[13px] font-medium text-[var(--text-muted)] underline hover:text-[var(--text)]">Is this wrong? Tell us</button>
+    <button type="button" onClick={() => setState('open')} className="mt-3 text-[13px] font-medium text-[var(--text-muted)] underline hover:text-[var(--text)]">This looks wrong</button>
   )
   const send = async () => {
     setState('sending')
