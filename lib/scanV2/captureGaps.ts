@@ -1,0 +1,101 @@
+// Why a cart or checkout picture is missing: one reason code per area and device, read from the notes the
+// capture writes (lib/scanV2/capture.ts). The raw note stays for us (audit, lab, team alert); customers read
+// gapSentence. Pure: no imports, never throws, so node --test loads it directly (tests/captureGaps.test.mjs).
+
+export type GapArea = 'cart' | 'checkout'
+export type GapDevice = 'desktop' | 'mobile'
+export type GapCode =
+  | 'password'
+  | 'blocked'
+  | 'not_shopify'
+  | 'sold_out'
+  | 'option_needed'
+  | 'add_refused'
+  | 'no_add_button'
+  | 'cart_not_opened'
+  | 'remote_down'
+  | 'timeout'
+  | 'no_form'
+  | 'not_run'
+  | 'other'
+export type CaptureGap = { area: GapArea; device: GapDevice; code: GapCode; note: string }
+
+type GapEvidence = {
+  cartTest?: string
+  checkoutNote?: string
+  cartKind?: string
+  cartView?: unknown
+  cartPage?: unknown[]
+  mobileCartView?: unknown
+  mobileCartPage?: unknown[]
+  checkout?: unknown[]
+  mobileCheckout?: unknown[]
+}
+
+// first match wins: a password page also has "no checkout form", a bot wall also "refused"
+const RULES: [GapCode, RegExp][] = [
+  ['password', /\/password\b/i],
+  ['blocked', /refused our automated|bot check|captcha|access denied|problem with (our|the) checkout/i],
+  ['remote_down', /remote browser (unavailable|did not connect)/i],
+  ['timeout', /took too long|did not load/i],
+  ['sold_out', /sold ?out/i],
+  ['option_needed', /option needed/i],
+  ['no_add_button', /no add-to-cart button/i],
+  ['add_refused', /refused|nothing changed|click failed/i],
+  ['not_shopify', /not a shopify/i],
+  ['no_form', /no checkout form/i],
+  ['not_run', /cart empty/i],
+]
+
+function codeOf(note: string | undefined): GapCode {
+  if (!note || !note.trim()) return 'not_run'
+  for (const [code, re] of RULES) if (re.test(note)) return code
+  return 'other'
+}
+
+/** Missing cart and checkout pictures, per device, with one reason each. Empty when all four are there. */
+export function captureGaps(ev: GapEvidence): CaptureGap[] {
+  const out: CaptureGap[] = []
+  const cartNote = ev.cartTest || ''
+  const itemInCart = cartNote.startsWith('one item')
+  const hasCart = { desktop: !!ev.cartView || !!ev.cartPage?.length, mobile: !!ev.mobileCartView || !!ev.mobileCartPage?.length }
+  for (const device of ['desktop', 'mobile'] as const) {
+    if (hasCart[device]) continue
+    out.push({ area: 'cart', device, code: itemInCart ? 'cart_not_opened' : codeOf(cartNote), note: cartNote })
+  }
+  const checkoutNote = ev.checkoutNote || ''
+  const desktopCheckout = !!ev.checkout?.length
+  if (!desktopCheckout) out.push({ area: 'checkout', device: 'desktop', code: codeOf(checkoutNote), note: checkoutNote })
+  if (!ev.mobileCheckout?.length) {
+    // mobile checkout only runs after desktop got in: without desktop it shares desktop's reason
+    out.push(desktopCheckout
+      ? { area: 'checkout', device: 'mobile', code: 'other', note: 'mobile checkout not captured' }
+      : { area: 'checkout', device: 'mobile', code: codeOf(checkoutNote), note: checkoutNote })
+  }
+  return out
+}
+
+/** The sentence a store owner reads in place of "couldn't check". Never the raw note. */
+export function gapSentence(code: GapCode, area: GapArea): string {
+  const place = area === 'cart' ? 'the cart' : 'checkout'
+  switch (code) {
+    case 'password':
+      return `Your store is password protected, so our scan could not reach ${place}.`
+    case 'blocked':
+      return area === 'cart'
+        ? 'Your store blocked our automated visit to the cart (a bot check), so we could not check this.'
+        : 'Your checkout blocked our automated visit (a bot check), so we could not check this.'
+    case 'not_shopify':
+      return area === 'cart'
+        ? "Your cart is not Shopify's standard cart, which our scan cannot open yet."
+        : "Your checkout is not Shopify's standard checkout, which our scan cannot open yet."
+    case 'sold_out':
+      return 'The product we scanned was sold out, so we could not add it to the cart.'
+    case 'option_needed':
+    case 'add_refused':
+    case 'no_add_button':
+      return 'We could not add the product to the cart on your store, so we could not check this.'
+    default:
+      return `Our scan could not open ${place} on your store this time, so we could not check this.`
+  }
+}
