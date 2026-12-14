@@ -120,6 +120,7 @@ sequenceDiagram
 | 24 h before the call (8:00 to 21:00 their time) | Reminder with their report | Attendee | `lib/calls/bookings.ts` |
 | 1 h before the call | Join link | Attendee | `lib/calls/bookings.ts` |
 | Page failed, feedback | Alerts | Team | `lib/fullReport/run.ts`, `/api/report/feedback` |
+| Monday 07:00 UTC | Weekly accuracy: ready for Live (Promote links), back to Draft, most flagged, totals | Team (info@cxo.studio) | `lib/lab/weekly.ts`, `/api/lab/weekly` |
 
 Stops: unsubscribe link (`email_optouts`), one of each per address ever (`scan_followups`), bought →
 no offer reminder, call booked → no more follow-ups. Never sent to forte.test.only@gmail.com or
@@ -150,6 +151,7 @@ Every "Book a call" link is built by `lib/call.ts` (cxo.studio/call?name&email&s
 | Every 5 min | `/api/followups/run` (`CRON_SECRET`) | stuck reports, call reminders, follow-up emails |
 | Daily 00:00 | `/api/checkpoints/refresh` | reloads checkpoints from Airtable |
 | Daily 03:00 | `/api/keep-alive` | keeps Supabase awake |
+| Monday 07:00 UTC | `/api/lab/weekly` (`CRON_SECRET` bearer or lab key; `?dry=1` shows it without sending) | weekly accuracy email to the team |
 
 ## 7. Lab and accuracy
 
