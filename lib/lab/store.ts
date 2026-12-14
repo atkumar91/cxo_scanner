@@ -14,6 +14,7 @@ import { noStoreFetch } from '@/lib/supabaseFetch'
 import type { Evidence, Tile } from '@/lib/scanV2/capture'
 import type { V2Row } from '@/lib/scanV2'
 import type { ScanRule } from '@/lib/conversionCheckpoints/getCheckpointRules'
+import type { TeachSet } from '@/lib/scanV2/examples'
 
 /** Which part of the evidence each saved image is, so it can be rebuilt for a re-judge. */
 type ImageRole = 'desktop' | 'mobile' | 'tab' | 'gallery' | 'mobileMenu' | 'cartHeader' | 'emptyCart' | 'cartView' | 'cartPage' | 'mobileCartView' | 'mobileCartPage' | 'checkout' | 'mobileCheckout'
@@ -455,4 +456,51 @@ export async function getSuggestions(id: string): Promise<Record<string, LabSugg
 }
 export async function saveSuggestions(id: string, data: Record<string, LabSuggestion>) {
   await writeVersion(await bucket(), `suggestions/${safeId(id)}`, data)
+}
+
+// Teaching examples (lib/scanV2/examples.ts): one versioned set per checkpoint, crops beside it. Lab bucket
+// only: never Airtable's "Examples" field, which customers see.
+const teachFolder = (checkpoint: string) => `teach/${safeId(checkpoint)}`
+
+export async function getTeachSet(checkpoint: string): Promise<TeachSet | null> {
+  return readLatest<TeachSet>(teachFolder(checkpoint))
+}
+
+export async function saveTeachSet(set: TeachSet) {
+  await writeVersion(await bucket(), teachFolder(set.checkpoint), set)
+}
+
+export async function listTeachSets(): Promise<TeachSet[]> {
+  const store = await bucket()
+  const { data, error } = await store.list('teach', { limit: 1000 })
+  if (error) throw error
+  const ids = (data || []).filter((d) => d.name && !d.name.endsWith('.json')).map((d) => d.name)
+  return (await Promise.all(ids.map((id) => getTeachSet(id)))).filter(Boolean) as TeachSet[]
+}
+
+/** Saves a crop; returns its storage path (kept on the example). */
+export async function saveTeachImage(checkpoint: string, id: string, jpeg: Buffer): Promise<string> {
+  const file = `${teachFolder(checkpoint)}/img/${safeId(id)}.jpg`
+  const { error } = await (await bucket()).upload(file, jpeg, { contentType: 'image/jpeg', upsert: true })
+  if (error) throw new Error(`could not save the example image: ${error.message}`)
+  return file
+}
+
+export async function removeTeachImage(path: string) {
+  await (await bucket()).remove([path]).catch(() => {})
+}
+
+/** Short-lived links to the crops, for the lab page. */
+export async function teachImageUrls(paths: string[]): Promise<Record<string, string>> {
+  if (!paths.length) return {}
+  const { data, error } = await (await bucket()).createSignedUrls(paths, 60 * 60)
+  if (error) throw error
+  return Object.fromEntries((data || []).map((d, i) => [paths[i], d.signedUrl || '']))
+}
+
+/** A crop as a data URL, for the judge (images go to the AI inline). Null when it can't be read. */
+export async function teachImageData(path: string): Promise<string | null> {
+  const { data, error } = await (await bucket()).download(path)
+  if (error || !data) return null
+  return `data:image/jpeg;base64,${Buffer.from(await data.arrayBuffer()).toString('base64')}`
 }
