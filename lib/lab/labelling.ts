@@ -95,10 +95,10 @@ export function calibrated(perScan: { agree: number; compared: number }[]): { ra
 }
 
 /** The labelling queue: checkpoints still needing labels first, Measured ones first among those (they need
- *  only 3 stores and go Live fastest), then by title. */
-export function queueOrder<T extends { labelled: number; method?: string; title: string }>(rows: T[], minFor: (method?: string) => number): T[] {
+ *  only 3 stores and go Live fastest); then, as before, the fewest labels and the most stores first. */
+export function queueOrder<T extends { labelled: number; method?: string; title: string; stores?: number }>(rows: T[], minFor: (method?: string) => number): T[] {
   const rank = (r: T) => (r.labelled < minFor(r.method) ? (r.method === 'Measured' ? 0 : 1) : 2)
-  return [...rows].sort((a, b) => rank(a) - rank(b) || a.title.localeCompare(b.title))
+  return [...rows].sort((a, b) => rank(a) - rank(b) || a.labelled - b.labelled || (b.stores || 0) - (a.stores || 0) || a.title.localeCompare(b.title))
 }
 
 const MAX_MS = 5 * 60 * 1000

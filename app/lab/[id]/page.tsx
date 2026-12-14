@@ -85,6 +85,9 @@ export default function LabScan({ params }: { params: { id: string } }) {
   // Unsure waits for its one-line reason (lib/lab/labelling.ts canSaveUnsure)
   const [asking, setAsking] = useState(false)
   const noteRef = useRef<HTMLTextAreaElement>(null)
+  // time per label: from showing a checkpoint to labelling it, sent with the next save (not in calibration)
+  const shownAt = useRef(Date.now())
+  const pendingTimings = useRef<Record<string, number>>({})
 
   const load = useCallback(
     (reveal: boolean, k: string, keepLabels = false) => {
@@ -172,6 +175,13 @@ export default function LabScan({ params }: { params: { id: string } }) {
     else if (cp.device === 'Desktop only') setTab('desktop')
   }, [cp])
 
+  /** The label times waiting to be sent; emptied as they go (the server caps them at 5 minutes). */
+  const takeTimings = () => {
+    const t = pendingTimings.current
+    pendingTimings.current = {}
+    return t
+  }
+
   const persist = useCallback(
     (next: Record<string, Label>, nextNotes: Record<string, string>, nextModes: Record<string, LabelMode>) => {
       window.clearTimeout(saveTimer.current)
@@ -180,7 +190,7 @@ export default function LabScan({ params }: { params: { id: string } }) {
         fetch(api(`/lab/labels/${params.id}?${key ? `key=${encodeURIComponent(key)}` : ''}${asParam()}`), {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ labels: next, notes: nextNotes, modes: nextModes }),
+          body: JSON.stringify({ labels: next, notes: nextNotes, modes: nextModes, timings: takeTimings() }),
         })
           .then((r) => setSaved(r.ok ? 'saved' : 'error'))
           .catch(() => setSaved('error'))
@@ -197,11 +207,12 @@ export default function LabScan({ params }: { params: { id: string } }) {
       setLabels(next)
       setModes(nextModes)
       setDisagree(false)
+      if (!calibratingAs()) pendingTimings.current[cp.id] = Date.now() - shownAt.current
       if (queue && cp.id === queue.cp) {
         setSaved('saving')
         // calibration (?as=) saves the second labeller's set, never Louis's
         const qk = `?${key ? `key=${encodeURIComponent(key)}` : ''}${asParam()}`
-        fetch(api(`/lab/labels/${params.id}${qk}`), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ labels: next, notes, modes: nextModes }) })
+        fetch(api(`/lab/labels/${params.id}${qk}`), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ labels: next, notes, modes: nextModes, timings: takeTimings() }) })
           .then(async (r) => {
             if (!r.ok) throw new Error(String(r.status))
             setSaved('saved')
@@ -237,7 +248,7 @@ export default function LabScan({ params }: { params: { id: string } }) {
 
   // the rest of the page's screenshots stay folded until asked for, per checkpoint
   const [wholePage, setWholePage] = useState(false)
-  useEffect(() => { setAsking(false); setWholePage(false) }, [cp?.id])
+  useEffect(() => { setAsking(false); setWholePage(false); shownAt.current = Date.now() }, [cp?.id])
 
   // a link to one checkpoint (#rec…, from the Unsure list or calibration): open the page on it
   useEffect(() => {

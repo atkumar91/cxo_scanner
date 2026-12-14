@@ -12,6 +12,7 @@ export default function LabelQueue() {
   const [key, setKey] = useState('')
   const [rows, setRows] = useState<Row[] | null>(null)
   const [min, setMin] = useState(5)
+  const [speed, setSpeed] = useState<{ week: { median: number | null; count: number }; before: { median: number | null; count: number } } | null>(null)
   const [error, setError] = useState('')
   const [filter, setFilter] = useState<'need' | 'all'>('need')
   const [q, setQ] = useState('')
@@ -22,9 +23,10 @@ export default function LabelQueue() {
     setKey(k)
     fetch(api(`/lab/queue${k ? `?key=${encodeURIComponent(k)}` : ''}`))
       .then(async (r) => (r.ok ? r.json() : Promise.reject(new Error((await r.json().catch(() => ({})))?.error || String(r.status)))))
-      .then((d: { min: number; checkpoints: Row[] }) => {
+      .then((d: { min: number; checkpoints: Row[]; speed?: typeof speed }) => {
         setRows(d.checkpoints)
         setMin(d.min)
+        setSpeed(d.speed || null)
       })
       .catch((e) => setError(String(e.message || e)))
   }, [])
@@ -53,8 +55,15 @@ export default function LabelQueue() {
         <div>
           <h1 className="font-[family-name:var(--font-display)] text-[length:var(--text-2xl)] font-bold text-[var(--text)]">Label by checkpoint</h1>
           <p className="text-sm text-[var(--text-muted)]">
-            One checkpoint, store after store. A checkpoint needs {min} labelled stores before it can go Live.
+            One checkpoint, store after store. A checkpoint needs {min} labelled stores before it can go Live (Measured ones 3: they come first).
           </p>
+          {speed && (
+            <p className="text-sm text-[var(--text-muted)]">
+              {speed.week.median === null
+                ? 'No label timing yet: it starts with the next labels.'
+                : <>Median <b className="text-[var(--text)]">{speed.week.median} s</b> per label this week ({speed.week.count} labels){speed.before.median !== null ? <>, was {speed.before.median} s in the 30 days before</> : ''}.</>}
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {(['need', 'all'] as const).map((f) => (

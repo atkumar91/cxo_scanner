@@ -3,7 +3,8 @@
 // GET ?cp=rec…   → the scans with that checkpoint, labelled or not, in a stable order
 import { NextRequest, NextResponse } from 'next/server'
 import { MIN_LABELS, minLabels } from '@/lib/lab/verdict'
-import { getLabels, getTestScan, labAllowed, labelQueue, listTestScans, type LabScan } from '@/lib/lab/store'
+import { getLabels, getTestScan, getTimings, labAllowed, labelQueue, listTestScans, type LabScan } from '@/lib/lab/store'
+import { labelSpeed, queueOrder } from '@/lib/lab/labelling'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
@@ -42,10 +43,11 @@ export async function GET(req: NextRequest) {
       rows.set(c.id, r)
     }
   }
-  // most useful first: checkpoints still short of the labels needed to go Live, then the rest
-  const checkpoints = Array.from(rows.values()).sort((a, b) => {
-    const need = (r: typeof a) => (r.labelled < minLabels(r.method) ? 0 : 1)
-    return need(a) - need(b) || a.labelled - b.labelled || b.stores - a.stores
-  })
-  return NextResponse.json({ min: MIN_LABELS, checkpoints: checkpoints.map((c) => ({ ...c, min: minLabels(c.method) })) })
+  // most useful first: checkpoints still short of the labels needed to go Live (Measured ones first: 3 stores
+  // and they go Live), then the rest
+  const checkpoints = queueOrder(Array.from(rows.values()), minLabels)
+  // how long a label takes: last 7 days vs the 30 days before (unreadable timing files are skipped)
+  const timings = await Promise.all(loaded.map(({ scan }) => getTimings(scan.id).catch(() => ({}))))
+  const speed = labelSpeed(timings.flatMap((t) => Object.values(t)), new Date())
+  return NextResponse.json({ min: MIN_LABELS, speed, checkpoints: checkpoints.map((c) => ({ ...c, min: minLabels(c.method) })) })
 }

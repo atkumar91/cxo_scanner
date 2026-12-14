@@ -477,3 +477,16 @@ export async function listCalibScans(name: string): Promise<string[]> {
   return (data || []).filter((d) => d.name && !d.name.endsWith('.json')).map((d) => d.name)
 }
 
+// Time per label (lib/lab/labelling.ts labelSpeed): { [checkpoint]: { ms, at } } per scan, the latest label's.
+export type LabelTimings = Record<string, { ms: number; at: string }>
+
+export async function getTimings(scanId: string): Promise<LabelTimings> {
+  return (await readLatest<LabelTimings>(`timing/${safeId(scanId)}`)) || {}
+}
+
+export async function addTimings(scanId: string, timings: Record<string, number>) {
+  const at = new Date().toISOString()
+  const next = { ...(await getTimings(scanId)), ...Object.fromEntries(Object.entries(timings).map(([cp, ms]) => [cp, { ms, at }])) }
+  await writeVersion(await bucket(), `timing/${safeId(scanId)}`, next)
+}
+
