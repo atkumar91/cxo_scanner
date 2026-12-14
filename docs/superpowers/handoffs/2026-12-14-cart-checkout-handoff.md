@@ -6,6 +6,9 @@ ClickUp: [4 | Cart and checkout screenshots on every store](https://app.clickup.
 
 Read this, then the plan. Everything below is also in git except the local progress ledger (§9).
 
+
+**Visual overview:** `docs/superpowers/diagrams/2026-12-14-cart-checkout.html` (open it in a browser: the whole flow and one diagram per task, drawn with Mermaid).
+
 ## 1. Status in one paragraph
 
 Tasks 1–8 of the plan are built, tested offline, reviewed by a fresh reviewer, and the review's Important

@@ -1,0 +1,176 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cart and checkout flow</title><style>
+:root{--bg:#f6f5f1;--surface:#ffffff;--text:#1d1d1b;--muted:#6b6a64;--border:#e3e1d9;--accent:#3c5bd6;--ok:#1f7a4d;--okbg:#e6f4ec;--warn:#8a5a00;--warnbg:#fbf0d9;--todo:#6b6a64;--todobg:#efeee9;--node:#ffffff;--line:#8a8880}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#141413;--surface:#1e1e1c;--text:#ecebe6;--muted:#a3a29b;--border:#33322e;--accent:#8ea2ff;--ok:#7fd3a5;--okbg:#17301f;--warn:#f0c46a;--warnbg:#33290f;--todo:#a3a29b;--todobg:#2a2a27;--node:#262624;--line:#77766f}}
+:root[data-theme="dark"]{--bg:#141413;--surface:#1e1e1c;--text:#ecebe6;--muted:#a3a29b;--border:#33322e;--accent:#8ea2ff;--ok:#7fd3a5;--okbg:#17301f;--warn:#f0c46a;--warnbg:#33290f;--todo:#a3a29b;--todobg:#2a2a27;--node:#262624;--line:#77766f}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--text)}
+body{font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif;padding:32px 16px 64px}
+main{max-width:1120px;margin:0 auto;display:flex;flex-direction:column;gap:28px}
+header h1{font-size:30px;letter-spacing:-.02em;margin:0 0 6px}
+.meta{color:var(--muted);font-size:13px}.meta a{color:var(--accent)}
+.lede{max-width:780px;margin:10px 0 0}
+section>h2{font-size:20px;margin:0 0 4px;letter-spacing:-.01em}
+section>p.sub{color:var(--muted);margin:0 0 14px;font-size:14px}
+.panel{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:18px;overflow-x:auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:14px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.card h3{margin:0;font-size:16px;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.num{font:600 12px ui-monospace,Menlo,monospace;color:var(--muted)}
+.chip{font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;white-space:nowrap}
+.ok{background:var(--okbg);color:var(--ok)}.warn{background:var(--warnbg);color:var(--warn)}.todo{background:var(--todobg);color:var(--todo)}
+.card p{margin:0;font-size:14px}.files{font:12px ui-monospace,Menlo,monospace;color:var(--muted);word-break:break-word}
+.mini{overflow-x:auto;border-top:1px dashed var(--border);padding-top:8px}
+ul.plain{margin:0;padding-left:18px}ul.plain li{margin:4px 0}
+.legend{display:flex;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--muted);align-items:center}
+.mermaid{display:flex;justify-content:center}
+.mermaid svg{max-width:100%;height:auto}
+.mini .mermaid svg{max-height:230px;width:auto}
+.panel .mermaid svg{min-width:0}
+footer{color:var(--muted);font-size:12px}
+</style></head><body><main>
+<header><h1>Cart and checkout screenshots on every store</h1>
+<div class="meta">Branch <code>feat/cart-checkout-updates</code> · ClickUp <a href="https://app.clickup.com/t/123yxub0t72">4 | Cart and checkout screenshots on every store</a> · 14 Dec 2026 · Handoff: <code>docs/superpowers/handoffs/2026-12-14-cart-checkout-handoff.md</code></div>
+<p class="lede">What the capture does on a product page to reach the cart and the first checkout screen, what now stops it from ever ordering, and how a missing screenshot gets a written reason. Built and unit-tested; not yet run on real stores (the audit is pending).</p></header>
+<section><h2>How it flows</h2><p class="sub">One product-page capture (paid report and test scans), top to bottom, in four stages.</p>
+<div class="legend"><span class="chip ok">built and tested</span><span class="chip warn">built, not run live yet</span><span>blue outline: outside service · grey: stored data</span></div>
+<div class="panel" style="margin-top:10px"><pre class="mermaid">flowchart TB
+  AUD[cart.py audit of 20 stores&lt;br/&gt;POST /api/lab/capture, no AI]:::ok --&gt; P[Product page captured]
+  subgraph S1 [1 · Add to cart]
+    direction LR
+    A{Shopify /cart/add.js} --&gt;|sold out| FB[Another available product]:::warn
+    A --&gt;|422 minimum quantity| RQ[One retry at that quantity]:::warn
+    A --&gt;|refused or headless| CL[Click Add to cart&lt;br/&gt;age gate yes · Test in engraving]:::warn
+  end
+  subgraph S2 [2 · Cart]
+    direction LR
+    C[Cart drawer or /cart page&lt;br/&gt;pop-ups cleared first]
+  end
+  subgraph S3 [3 · Checkout in Browserbase]
+    direction LR
+    BB[(Browserbase&lt;br/&gt;20 s caps · one retry)]:::ext --&gt; G{{Order guard&lt;br/&gt;5 address fields only&lt;br/&gt;order and card requests aborted}}:::ok --&gt; CO[First checkout step&lt;br/&gt;cookie banners hidden]:::warn --&gt; SH[Screenshots&lt;br/&gt;desktop kept if mobile is late]
+  end
+  subgraph S4 [4 · A reason for every missing picture]
+    direction LR
+    GAP[captureGaps]:::ok --&gt; CUST[Customer: plain sentence]:::ok
+    GAP --&gt; TEAM[Team alert: code + note]:::ok
+    GAP --&gt; LAB[Lab header]:::ok
+  end
+  P --&gt; A
+  FB --&gt; C
+  RQ --&gt; C
+  CL --&gt; C
+  A --&gt;|added| C
+  C --&gt; BB
+  SH --&gt; GAP
+
+classDef ok fill:transparent,stroke:#2e9a62,stroke-width:2px;
+classDef warn fill:transparent,stroke:#c98a12,stroke-width:2px,stroke-dasharray:5 3;
+classDef ext fill:transparent,stroke:#7d8cd6,stroke-width:1.5px;
+classDef store fill:transparent,stroke:#8a8880,stroke-width:1.5px;
+</pre></div></section>
+<section><h2>Each task</h2><p class="sub">Ten tasks from the plan (1 to 9, plus 5b added on your decision). Small diagrams show what each one adds.</p><div class="grid"><article class="card"><h3><span class="num">1</span>A reason for every missing picture <span class="chip ok">8 tests</span></h3>
+<p>Each missing cart or checkout picture, per device, gets one code: password, blocked, sold_out, timeout…</p><p class="files">lib/scanV2/captureGaps.ts</p>
+<div class="mini"><pre class="mermaid">flowchart LR
+ n[Capture notes] --&gt; g[captureGaps]:::ok --&gt; c[code per area and device]
+ g --&gt; s[gapSentence for customers]:::ok
+classDef ok fill:transparent,stroke:#2e9a62,stroke-width:2px;
+classDef warn fill:transparent,stroke:#c98a12,stroke-width:2px,stroke-dasharray:5 3;
+classDef ext fill:transparent,stroke:#7d8cd6,stroke-width:1.5px;
+classDef store fill:transparent,stroke:#8a8880,stroke-width:1.5px;
+</pre></div></article><article class="card"><h3><span class="num">2</span>Show the reasons <span class="chip ok">tsc</span></h3>
+<p>Diagnostics, the customer "couldn't check" text, the report's team alert and the lab header use the reasons.</p><p class="files">lib/scanV2/index.ts · lib/fullReport/run.ts · lib/lab/store.ts · app/lab/[id]/page.tsx</p>
+<div class="mini"><pre class="mermaid">flowchart LR
+ g[captureGaps] --&gt; d[diag]
+ g --&gt; u[customer sentence]
+ g --&gt; a[team alert]
+ g --&gt; l[lab header]
+classDef ok fill:transparent,stroke:#2e9a62,stroke-width:2px;
+classDef warn fill:transparent,stroke:#c98a12,stroke-width:2px,stroke-dasharray:5 3;
+classDef ext fill:transparent,stroke:#7d8cd6,stroke-width:1.5px;
+classDef store fill:transparent,stroke:#8a8880,stroke-width:1.5px;
+</pre></div></article><article class="card"><h3><span class="num">3</span>Safety rules <span class="chip ok">9 tests</span></h3>
+<p>Allowed checkout fields, the order and card requests to abort, age-gate and minimum-quantity patterns.</p><p class="files">lib/scanV2/checkoutSafety.ts</p>
+<div class="mini"><pre class="mermaid">flowchart LR
+ f[Field name/type] --&gt; s{isSafeCheckoutField}:::ok
+ r[Request] --&gt; o{isOrderOrPaymentRequest}:::ok --&gt; x[abort]
+classDef ok fill:transparent,stroke:#2e9a62,stroke-width:2px;
+classDef warn fill:transparent,stroke:#c98a12,stroke-width:2px,stroke-dasharray:5 3;
+classDef ext fill:transparent,stroke:#7d8cd6,stroke-width:1.5px;
+classDef store fill:transparent,stroke:#8a8880,stroke-width:1.5px;
+</pre></div></article><article class="card"><h3><span class="num">4</span>Safety in the capture <span class="chip ok">tsc</span></h3>
+<p>One guard per browser page; on Browserbase pages only order/payment URLs are paused (review fix).</p><p class="files">lib/scanV2/capture.ts (guardOrders, blockOrder, revealShipping)</p>
+<div class="mini"><pre class="mermaid">flowchart LR
+ p[Checkout page] --&gt; g{{guard}}:::ok
+ g --&gt;|order or card| x[aborted + logged]
+ g --&gt;|anything else| ok[continues]
+classDef ok fill:transparent,stroke:#2e9a62,stroke-width:2px;
+classDef warn fill:transparent,stroke:#c98a12,stroke-width:2px,stroke-dasharray:5 3;
+classDef ext fill:transparent,stroke:#7d8cd6,stroke-width:1.5px;
+classDef store fill:transparent,stroke:#8a8880,stroke-width:1.5px;
+</pre></div></article><article class="card"><h3><span class="num">5</span>Audit runner and 20 stores <span class="chip warn">Built, not run live</span></h3>
+<p>cart.py prints one row per store and the reasons by frequency. Store list is a draft; no run yet.</p><p class="files">scripts/eval/cart.py · scripts/eval/cart-stores.json</p>
+<div class="mini"><pre class="mermaid">flowchart LR
+ s[(20 stores)]:::store --&gt; c[cart.py]:::warn --&gt; t[table + reasons]
+classDef ok fill:transparent,stroke:#2e9a62,stroke-width:2px;
+classDef warn fill:transparent,stroke:#c98a12,stroke-width:2px,stroke-dasharray:5 3;
+classDef ext fill:transparent,stroke:#7d8cd6,stroke-width:1.5px;
+classDef store fill:transparent,stroke:#8a8880,stroke-width:1.5px;
+</pre></div></article><article class="card"><h3><span class="num">5b</span>Capture-only route <span class="chip ok">1 test</span></h3>
+<p>The paid report's capture without AI judging: audits cost no OpenRouter tokens. Behind LAB_KEY.</p><p class="files">app/api/lab/capture/route.ts · captureSummary</p>
+<div class="mini"><pre class="mermaid">flowchart LR
+ c[cart.py] --&gt;|LAB_KEY| r[/api/lab/capture/]:::ok --&gt; s[captureSummary]
+classDef ok fill:transparent,stroke:#2e9a62,stroke-width:2px;
+classDef warn fill:transparent,stroke:#c98a12,stroke-width:2px,stroke-dasharray:5 3;
+classDef ext fill:transparent,stroke:#7d8cd6,stroke-width:1.5px;
+classDef store fill:transparent,stroke:#8a8880,stroke-width:1.5px;
+</pre></div></article><article class="card"><h3><span class="num">6</span>Pop-ups, cookies, age gates <span class="chip warn">Built, not run live</span></h3>
+<p>Cookie banners hidden in checkout (never clicked); age gates confirmed with a tested picker.</p><p class="files">capture.ts (hideCookieBanners, confirmAge) · checkoutSafety.ts (pickAgeYes)</p>
+<div class="mini"><pre class="mermaid">flowchart LR
+ d[Dialog text + buttons] --&gt; p{pickAgeYes}:::ok --&gt; c[click yes]:::warn
+classDef ok fill:transparent,stroke:#2e9a62,stroke-width:2px;
+classDef warn fill:transparent,stroke:#c98a12,stroke-width:2px,stroke-dasharray:5 3;
+classDef ext fill:transparent,stroke:#7d8cd6,stroke-width:1.5px;
+classDef store fill:transparent,stroke:#8a8880,stroke-width:1.5px;
+</pre></div></article><article class="card"><h3><span class="num">7</span>Add to cart fixes <span class="chip warn">Built, not run live</span></h3>
+<p>Sold-out fallback product, minimum-quantity retry, Test in required personalisation fields.</p><p class="files">capture.ts (cartTest, firstVariant, fillPersonalisation) · captureGaps.ts (addNote)</p>
+<div class="mini"><pre class="mermaid">flowchart LR
+ a[/cart/add.js/] --&gt;|sold out| f[other product]:::warn
+ a --&gt;|422 min qty| q[retry]:::warn
+classDef ok fill:transparent,stroke:#2e9a62,stroke-width:2px;
+classDef warn fill:transparent,stroke:#c98a12,stroke-width:2px,stroke-dasharray:5 3;
+classDef ext fill:transparent,stroke:#7d8cd6,stroke-width:1.5px;
+classDef store fill:transparent,stroke:#8a8880,stroke-width:1.5px;
+</pre></div></article><article class="card"><h3><span class="num">8</span>Browserbase time limits <span class="chip warn">Built, not run live</span></h3>
+<p>20 s to open and connect, one retry, late sessions closed, desktop kept when mobile runs out.</p><p class="files">lib/scanV2/deadline.ts (settleBy, retryOnce) · capture.ts (remoteCheckout)</p>
+<div class="mini"><pre class="mermaid">flowchart LR
+ o[open session] --&gt;|5xx| r[retry once]
+ o --&gt; c{connect within 20 s?}
+ c --&gt;|late| x[close when it lands]:::ok
+classDef ok fill:transparent,stroke:#2e9a62,stroke-width:2px;
+classDef warn fill:transparent,stroke:#c98a12,stroke-width:2px,stroke-dasharray:5 3;
+classDef ext fill:transparent,stroke:#7d8cd6,stroke-width:1.5px;
+classDef store fill:transparent,stroke:#8a8880,stroke-width:1.5px;
+</pre></div></article><article class="card"><h3><span class="num">9</span>Final audit (18 of 20) <span class="chip todo">Not done</span></h3>
+<p>Needs the preview's Vercel env fixed and your OK. The ticket's Done-when.</p><p class="files">docs only so far</p>
+<div class="mini"><pre class="mermaid">flowchart LR
+ b[baseline] --&gt; f[fixes] --&gt; fin[final run x2]:::warn
+classDef ok fill:transparent,stroke:#2e9a62,stroke-width:2px;
+classDef warn fill:transparent,stroke:#c98a12,stroke-width:2px,stroke-dasharray:5 3;
+classDef ext fill:transparent,stroke:#7d8cd6,stroke-width:1.5px;
+classDef store fill:transparent,stroke:#8a8880,stroke-width:1.5px;
+</pre></div></article></div></section>
+<section><h2>Still to do</h2><div class="panel"><ul class="plain"><li>Louis fixes Preview env in Vercel (SUPABASE_URL, PAGESPEED_API_KEY, API_URL, Browserbase keys).</li><li>Baseline audit with <code>cart.py</code> (no OpenRouter cost), then after each fix, then the final run (≥ 18/20).</li><li>Pull request once the audit passes; Louis merges.</li><li>Deferred minors: see handoff §10.</li></ul></div></section>
+<footer>Diagrams are drawn by Mermaid 10.9.1 from text in this file (needs the network once to load it). Source of truth: the specs, plan and handoff named above.</footer>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js" integrity="sha384-WmdflGW9aGfoBdHc4rRyWzYuAjEmDwMdGdiPNacbwfGKxBW/SO6guzuQ76qjnSlr" crossorigin="anonymous"></script>
+<script>
+(function(){
+  var dark = document.documentElement.dataset.theme === 'dark' || (document.documentElement.dataset.theme !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  var css = getComputedStyle(document.documentElement);
+  var v = function(n){return css.getPropertyValue(n).trim()};
+  mermaid.initialize({startOnLoad:true, securityLevel:'strict', theme:'base', flowchart:{curve:'basis', htmlLabels:true, padding:12},
+    themeVariables:{darkMode:dark, fontFamily:'-apple-system,BlinkMacSystemFont,Segoe UI,Inter,sans-serif', fontSize:'14px',
+      primaryColor:v('--node'), primaryTextColor:v('--text'), primaryBorderColor:v('--line'), lineColor:v('--line'),
+      secondaryColor:v('--okbg'), tertiaryColor:v('--bg'), clusterBkg:v('--bg'), clusterBorder:v('--border'), edgeLabelBackground:v('--surface')}});
+})();
+</script></body></html>
