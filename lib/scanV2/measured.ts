@@ -254,6 +254,49 @@ export const MEASURED: Record<string, Measure> = {
     return null
   },
 
+  // Does each product page have its own clear title and description for Google results? (the <title> and the
+  // meta description, compared with the product's name, the homepage and one other product of the store)
+  rec9A2ytNFmDVzM40: (_ev, f) => {
+    const s = f.seoTags as { title: string; description: string | null; productName: string; home: { title: string; description: string | null } | null; other: { title: string; description: string | null } | null } | undefined
+    if (!s) return null
+    const norm = (t: string | null | undefined) => (t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim()
+    const title = norm(s.title)
+    const desc = norm(s.description)
+    const words = (t: string) => t.split(' ').filter((w) => w.length > 2)
+    // the title names the product: most of the product name's words are in it
+    const nameWords = words(norm(s.productName))
+    const named = nameWords.length > 0 && nameWords.filter((w) => title.includes(w)).length / nameWords.length >= 0.6
+    const sameAsHome = (a: string, b: string | null | undefined) => !!a && a === norm(b)
+    const quote = (t: string | null) => `"${(t || '').slice(0, 90)}${(t || '').length > 90 ? '…' : ''}"`
+    if (s.description === null || !desc)
+      return { answer: 'fail', evidence: `The product page has no meta description, so Google picks random text from the page for the line under the title. Page title: ${quote(s.title)}.` }
+    if (title && sameAsHome(title, s.home?.title))
+      return { answer: 'fail', evidence: `The product page uses the same title as the homepage (${quote(s.title)}), so Google does not show the product's name.` }
+    if (sameAsHome(desc, s.home?.description))
+      return { answer: 'fail', evidence: `The product page uses the homepage's meta description (${quote(s.description)}) instead of one about this product.` }
+    if (sameAsHome(desc, s.other?.description))
+      return { answer: 'fail', evidence: `The meta description (${quote(s.description)}) is the same on other products of the store, so it says nothing about this one.` }
+    if (named && desc.length >= 50)
+      return { answer: 'pass', evidence: `The product page has its own title (${quote(s.title)}) and a meta description about the product (${quote(s.description)}).` }
+    return null
+  },
+
+  // Does the page give Google its shipping and returns details (structured data)? (JSON-LD or microdata,
+  // on the product's offer or on the store). Airtable: pass with both, fail with neither, not relevant
+  // without product data; only one of the two is left open ("could not check") until that case is decided.
+  recJz9Awcl2ziJYy2: (_ev, f) => {
+    const s = f.shippingReturns as { product: boolean; shipping: boolean; returns: boolean; invalid: number } | undefined
+    if (!s) return null
+    if (!s.product) {
+      // broken JSON-LD may hide the product data: we cannot say there is none
+      if (s.invalid > 0) return null
+      return { answer: 'na', evidence: 'The page has no product structured data at all, so there is nothing to add shipping and returns to (see the structured data checkpoint).' }
+    }
+    if (s.shipping && s.returns) return { answer: 'pass', evidence: 'The product structured data tells Google the shipping details and the return policy, so they can show in Google listings.' }
+    if (!s.shipping && !s.returns && s.invalid === 0) return { answer: 'fail', evidence: 'The product structured data has no shipping details and no return policy, so Google cannot show delivery cost or returns under the product in its listings.' }
+    return null
+  },
+
   // Is the website fully responsive on all mobile devices and screen sizes?
   rectZw0M4eDsc48Wo: (ev) => {
     const m = ev.mobileFacts as F
@@ -581,6 +624,30 @@ export const MEASURED: Record<string, Measure> = {
     if (m.autoplaySetting?.on && (m.autoplaySetting.delayMs ?? 0) > 0 && (m.autoplaySetting.delayMs ?? 0) <= 10000)
       return { answer: 'fail', evidence: `The hero is a slider set to move to the next slide every ${Math.round((m.autoplaySetting.delayMs ?? 0) / 100) / 10} seconds on its own.` }
     return { answer: 'pass', evidence: 'The hero did not change slide on its own while we watched, so shoppers see one message.' }
+  },
+
+  // Is it obvious that the product was added to the cart? (desktop: we click Add to cart in a private
+  // window and watch for 8 to 12 s). A failure needs the store's own cart to confirm the item went in.
+  rec7y312t00iNPOu7: (_ev, f) => {
+    const a = f.addToCartFeedback as { kind: string; added: boolean | null; detail: string } | undefined
+    if (!a) return null
+    const quote = (t: string) => (t ? ` ("${t.slice(0, 80)}")` : '')
+    switch (a.kind) {
+      case 'drawer':
+        return { answer: 'pass', evidence: `After clicking Add to cart, a cart drawer opened${quote(a.detail)}, so the shopper sees right away that it worked.` }
+      case 'popup':
+        return { answer: 'pass', evidence: `After clicking Add to cart, a cart notice popped up${quote(a.detail)}, so the shopper sees right away that it worked.` }
+      case 'message':
+        return { answer: 'pass', evidence: `After clicking Add to cart, the page said so${quote(a.detail)}.` }
+      case 'cartPage':
+        return { answer: 'pass', evidence: 'After clicking Add to cart, the store takes the shopper to the cart, which shows the product.' }
+      case 'countOnly':
+        return a.added === true ? { answer: 'fail', evidence: 'After clicking Add to cart, the item went into the cart, but only the small count in the header changed: no drawer, pop-up or "Added" message. Shoppers miss this and click again.' } : null
+      case 'nothing':
+        return a.added === true ? { answer: 'fail', evidence: 'After clicking Add to cart, the item went into the cart, but nothing on screen changed. Shoppers think the button did not work and click again.' } : null
+      default:
+        return null
+    }
   },
 
   // Does the product page have an option for potential customers to ask questions? (a chat widget in the page code)

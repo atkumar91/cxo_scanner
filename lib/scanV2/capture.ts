@@ -1104,7 +1104,7 @@ async function tiles(page: Page, prefix: string, w: number, vh: number, max: num
 }
 
 /** Facts screenshots cannot show, measured in the DOM so they never vary between runs. */
-function readFacts(page: Page) {
+export function readFacts(page: Page) {
   return page.evaluate(() => {
     const vis = (el: Element) => {
       const r = el.getBoundingClientRect()
@@ -1217,6 +1217,35 @@ function readFacts(page: Page) {
           return ['(invalid)']
         }
       })
+    // shipping and returns for Google: in the product's structured data (JSON-LD, or microdata), on an offer,
+    // or on the store (Organization / OnlineStore), which Google also reads for the product listings
+    const shippingReturns = (() => {
+      let product = false
+      let shipping = false
+      let returns = false
+      let invalid = 0
+      const walk = (x: any, depth: number) => {
+        if (!x || typeof x !== 'object' || depth > 12) return
+        if (Array.isArray(x)) return x.forEach((y) => walk(y, depth + 1))
+        const types = ([] as any[]).concat(x['@type'] || []).map(String)
+        if (types.some((t) => /^Product(Group)?$/i.test(t))) product = true
+        if (types.some((t) => /^(OfferShippingDetails|ShippingService|ShippingDeliveryTime|ShippingRateSettings|DefinedRegion)$/i.test(t)) || x.shippingDetails || x.hasShippingService) shipping = true
+        if (types.some((t) => /^MerchantReturnPolicy$/i.test(t)) || x.hasMerchantReturnPolicy) returns = true
+        for (const k of Object.keys(x)) if (typeof x[k] === 'object') walk(x[k], depth + 1)
+      }
+      for (const sc of Array.from(document.querySelectorAll('script[type="application/ld+json"]'))) {
+        try {
+          walk(JSON.parse(sc.textContent || ''), 0)
+        } catch {
+          invalid++
+        }
+      }
+      // microdata (itemprop attributes in the theme's HTML)
+      if (document.querySelector('[itemtype*="schema.org/Product" i]')) product = true
+      if (document.querySelector('[itemprop="shippingDetails"], [itemtype*="OfferShippingDetails" i]')) shipping = true
+      if (document.querySelector('[itemprop="hasMerchantReturnPolicy"], [itemtype*="MerchantReturnPolicy" i]')) returns = true
+      return { product, shipping, returns, invalid }
+    })()
     const fonts: Record<string, number> = {}
     for (const el of Array.from(document.querySelectorAll('h1,h2,h3,p,button,a,li'))) {
       if (!vis(el)) continue
@@ -1339,6 +1368,7 @@ function readFacts(page: Page) {
       pureBlack: { textElements: blackText, backgroundElements: blackBg },
       fonts,
       structuredData: ld,
+      shippingReturns,
       buttons: Array.from(new Set(Array.from(document.querySelectorAll('button, [role="button"], input[type="submit"], a[class*="btn" i], a[class*="button" i]')).filter(vis).map(label).filter(Boolean))).slice(0, 70),
       footer: footer
         ? {
@@ -2220,6 +2250,266 @@ export async function open(page: Page, url: string) {
   await page.waitForNetworkIdle({ idleTime: 800, timeout: 7000 }).catch(() => {})
   await runDelayedScripts(page)
   return res
+}
+
+/** The page's Google title and meta description, the product's name, and the same tags on the homepage and on
+ * one other product (fetched in the background, no new tab): is this product's listing its own, or generic? */
+export type SeoTags = {
+  title: string
+  description: string | null
+  productName: string
+  home: { title: string; description: string | null } | null
+  other: { url: string; title: string; description: string | null } | null
+}
+export async function readSeoTags(page: Page): Promise<SeoTags> {
+  return page.evaluate(async () => {
+    const clean = (t: string | null | undefined) => (t || '').replace(/\s+/g, ' ').trim()
+    const tagsOf = (doc: Document) => ({
+      title: clean(doc.querySelector('title')?.textContent),
+      description: doc.querySelector('meta[name="description" i]') ? clean(doc.querySelector('meta[name="description" i]')?.getAttribute('content')) : null,
+    })
+    const here = tagsOf(document)
+    // the product's name: structured data first, then the page's main heading, then the share title
+    let productName = ''
+    for (const sc of Array.from(document.querySelectorAll('script[type="application/ld+json"]'))) {
+      try {
+        const items = ([] as any[]).concat(JSON.parse(sc.textContent || '')).flatMap((x) => [x, ...(x['@graph'] || [])])
+        const p = items.find((x) => /^Product(Group)?$/i.test(String(x['@type'])))
+        if (p?.name) { productName = clean(String(p.name)); break }
+      } catch {}
+    }
+    if (!productName) productName = clean((document.querySelector('h1') as HTMLElement | null)?.innerText)
+    if (!productName) productName = clean(document.querySelector('meta[property="og:title"]')?.getAttribute('content'))
+    const fetchTags = async (url: string) => {
+      const ctl = new AbortController()
+      const timer = setTimeout(() => ctl.abort(), 6000)
+      try {
+        const r = await fetch(url, { signal: ctl.signal, credentials: 'include' })
+        if (!r.ok) return null
+        return tagsOf(new DOMParser().parseFromString(await r.text(), 'text/html'))
+      } catch {
+        return null
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+    const root = ((window as any).Shopify?.routes?.root as string | undefined) || '/'
+    // another product of the same store (Shopify's product list), to see if the description is shared
+    const otherUrl = await (async () => {
+      try {
+        const r = await fetch(`${root.replace(/\/?$/, '/')}products.json?limit=5`)
+        if (!r.ok) return null
+        const here = location.pathname.split('/products/')[1]?.split(/[/?#]/)[0]
+        const p = ((await r.json()).products || []).find((x: any) => x.handle && x.handle !== here)
+        return p ? `${root.replace(/\/?$/, '/')}products/${p.handle}` : null
+      } catch {
+        return null
+      }
+    })()
+    const [home, other] = await Promise.all([fetchTags(root), otherUrl ? fetchTags(otherUrl) : Promise.resolve(null)])
+    return { ...here, productName, home, other: other && otherUrl ? { url: otherUrl, ...other } : null }
+  })
+}
+
+/** What a shopper sees right after clicking "Add to cart" (desktop). */
+export type AddToCartFeedback = {
+  /** drawer: a cart panel slid in; popup: a small cart notice opened; message: an "added" line appeared
+   * (toast, or the button itself saying "Added"); cartPage: the store went to the cart or checkout;
+   * countOnly: the item went in but only the header changed; nothing: the item went in, nothing visible changed;
+   * unclear: we could not click, or could not confirm the item went in. */
+  kind: 'drawer' | 'popup' | 'message' | 'cartPage' | 'countOnly' | 'nothing' | 'unclear'
+  /** The store's own cart count went up (Shopify /cart.js); null when it cannot be read. */
+  added: boolean | null
+  /** What we saw, in a few words (the new text, the URL, or why it is unclear). */
+  detail: string
+  ms: number
+}
+
+/**
+ * Click "Add to cart" like a shopper and watch the page for the confirmation. In a private browser window
+ * (its own cookies, so its own cart): the main tab's empty-cart and cart-count captures are not touched.
+ * Never throws: anything that goes wrong comes back as 'unclear', so the checkpoint says "could not check".
+ */
+export async function addToCartFeedback(
+  browser: LaunchedBrowser,
+  url: string,
+  opts: { cookies?: { name: string; value: string; domain: string; path: string }[]; screenshot?: boolean } = {},
+): Promise<AddToCartFeedback & { tile?: Tile }> {
+  const t0 = Date.now()
+  let tile: Tile | undefined
+  const unclear = (detail: string) => ({ kind: 'unclear' as const, added: null, detail, ms: Date.now() - t0, tile })
+  let ctx: Awaited<ReturnType<LaunchedBrowser['createBrowserContext']>> | null = null
+  const run = async (): Promise<AddToCartFeedback & { tile?: Tile }> => {
+    ctx = await browser.createBrowserContext()
+    const page = await ctx.newPage()
+    await page.setViewport({ width: DESKTOP.width, height: DESKTOP.height })
+    // the browser as it is: no user agent or language override. In a fresh window, an override that does not
+    // match the running browser trips Shopify's "Verify your browser" check (Dec 2026, 5 of 5 test stores)
+    await prepare(page)
+    if (opts.cookies?.length) await page.setCookie(...opts.cookies).catch(() => {})
+    await open(page, url)
+    // some stores answer fast with an empty shell and draw the page with scripts: wait for the buy button
+    await page
+      .waitForFunction(() => {
+        const re = /add to (cart|bag|basket)|ajouter au panier|in den warenkorb|in (de |je )?winkel(wagen|mand)|toevoegen|añadir al carrito|aggiungi al carrello|dodaj do koszyka|buy now|sold out|uitverkocht|épuisé|ausverkauft/i
+        return Array.from(document.querySelectorAll('button, [role="button"], input[type="submit"]')).some((b) => re.test((b as HTMLElement).innerText || (b as HTMLInputElement).value || ''))
+      }, { timeout: 12000, polling: 300 })
+      .catch(() => {})
+    await new Promise((r) => setTimeout(r, 1000)) // the theme's cart script attaches after the button shows
+    await cleanPage(page)
+    // cleanPage's pop-up hiding also hides cart drawers (modal panels): lift it, or the drawer can never show
+    await liftPopupHiding(page)
+    const cartCount = () =>
+      page.evaluate(async () => {
+        try {
+          const root = ((window as any).Shopify?.routes?.root as string | undefined) || '/'
+          const r = await fetch(`${root.replace(/\/?$/, '/')}cart.js`, { headers: { Accept: 'application/json' } })
+          return r.ok ? ((await r.json()).item_count as number) : null
+        } catch {
+          return null
+        }
+      }).catch(() => null)
+    const headerText = () =>
+      page.evaluate(() => Array.from(document.querySelectorAll('header, [class*="header" i]')).map((h) => (h as HTMLElement).innerText).join(' ').replace(/\s+/g, ' ').slice(0, 3000)).catch(() => '')
+    const before = await cartCount()
+    const headerBefore = await headerText()
+    const urlBefore = page.url()
+    // the watcher: from now on, every 200 ms, note what appears that was not on screen before the click:
+    //   panel: a cart drawer or notice (cart links, quantity boxes or cart words inside it)
+    //   message: a new line saying "added"
+    //   overlay: anything large that slid over the page (fixed position), cart or not: never a fail then
+    await page.evaluate(() => {
+      const ADDED = /\b(added|ajouté|ajoutée|toegevoegd|hinzugefügt|añadido|aggiunto|adicionado|dodano|lagt till|tilføjet|lagt til)\b/i
+      // words only a cart panel shows ("cart" alone is not enough: a sticky "Add to cart" bar has it too)
+      const CARTISH = /check ?out|afrekenen|bestellen|kasse|paiement|commander|pagar|finalizar|zamów|sub-?total|sous-total|zwischensumme|subtotaal|totaal|\btotal\b|gesamt|\b\d+\s*(items?|artikel(en)?|articles?|producten|produits?)\b|view (my |your )?(cart|bag|basket)|go to (cart|bag|basket)|voir (le |mon )?panier|winkel(wagen|mandje?)\s*\(|zum warenkorb|ver (el )?carrito|your (cart|bag|basket)|je winkel(wagen|mand)|votre panier|ihr warenkorb|tu carrito|il tuo carrello/i
+      // cart parts, in any language: checkout or cart links, the cart form, quantity boxes
+      const CART_PARTS = 'a[href*="/checkout"], [name="checkout"], form[action*="/cart"], a[href$="/cart"], a[href*="/cart?"], [name="updates[]"], input[type="number"], [class*="quantity" i]'
+      const PANELS = '[role="dialog"], dialog, aside, [aria-modal="true"], [class*="drawer" i], [id*="drawer" i], [class*="minicart" i], [class*="mini-cart" i], [class*="cart" i], [id*="cart" i], [class*="notification" i], [class*="toast" i], [class*="popup" i], [class*="modal" i], [class*="flyout" i], [class*="sidebar" i]'
+      const shown = (el: Element, minH: number) => {
+        const r = el.getBoundingClientRect()
+        const st = getComputedStyle(el)
+        return r.width > 150 && r.height > minH && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth && st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity) > 0.1
+      }
+      const cartish = (el: Element) => !!el.querySelector(CART_PARTS) || CARTISH.test(((el as HTMLElement).innerText || '').replace(/\s+/g, ' '))
+      // cart apps (Recharge, Rebuy…) draw their drawer inside a shadow root: search those too
+      const deepAll = (sel: string) => {
+        const out: Element[] = []
+        const walk = (root: Document | ShadowRoot) => {
+          out.push(...Array.from(root.querySelectorAll(sel)))
+          root.querySelectorAll('*').forEach((el) => { if (el.shadowRoot) walk(el.shadowRoot) })
+        }
+        walk(document)
+        return out
+      }
+      const up = (el: Element): Element | null => el.parentElement || ((el.getRootNode() as ShadowRoot).host ?? null)
+      const seen = new WeakSet<Element>()
+      for (const el of deepAll(PANELS)) if (shown(el, 40)) seen.add(el)
+      // fixed layers under a grid of points: header bars and chat buttons that were already there
+      const points: [number, number][] = []
+      for (let x = 1; x < 8; x++) for (let y = 1; y < 6; y++) points.push([(innerWidth * x) / 8, (innerHeight * y) / 6])
+      const layerAt = (x: number, y: number) => {
+        // the innermost element under the point, inside shadow roots too
+        let hit = document.elementFromPoint(x, y)
+        for (let i = 0; hit?.shadowRoot && i < 5; i++) {
+          const inner = hit.shadowRoot.elementFromPoint(x, y)
+          if (!inner || inner === hit) break
+          hit = inner
+        }
+        for (let el = hit; el && el !== document.body; el = up(el)) {
+          const pos = getComputedStyle(el).position
+          if (pos === 'fixed') return el
+        }
+        return null
+      }
+      const baseLayers = new Set(points.map(([x, y]) => layerAt(x, y)).filter(Boolean))
+      const lines = (t: string) => t.split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter((l) => l && l.length < 140 && ADDED.test(l))
+      const baseLines = new Set(lines(document.body.innerText || ''))
+      const w = window as unknown as { __cxoAtc: { panel?: { kind: string; text: string }; message?: string; overlay?: { share: number; cart: boolean } } }
+      w.__cxoAtc = {}
+      const started = Date.now()
+      const tick = () => {
+        try {
+          const a = w.__cxoAtc
+          if (!a.panel) {
+            for (const el of deepAll(PANELS)) {
+              if (seen.has(el) || !shown(el, 40)) continue
+              const r = el.getBoundingClientRect()
+              // a sticky "Add to cart" bar is short and has no cart parts: skip it
+              if (r.height < 100 && !el.querySelector('a[href*="/checkout"], [name="checkout"], a[href$="/cart"], a[href*="/cart?"]') && !ADDED.test((el as HTMLElement).innerText || '')) continue
+              if (!cartish(el) && !ADDED.test((el as HTMLElement).innerText || '')) continue
+              // a tall panel is a drawer; a small box is a notice
+              a.panel = { kind: r.height > innerHeight * 0.6 ? 'drawer' : 'popup', text: ((el as HTMLElement).innerText || '').replace(/\s+/g, ' ').trim().slice(0, 120) }
+              break
+            }
+          }
+          if (!a.message) {
+            const fresh = lines(document.body.innerText || '').find((l) => !baseLines.has(l))
+            if (fresh) a.message = fresh
+          }
+          // share of the window now covered by fixed layers that were not there before
+          const fresh = new Map<Element, number>()
+          for (const [x, y] of points) {
+            const l = layerAt(x, y)
+            if (l && !baseLayers.has(l)) fresh.set(l, (fresh.get(l) || 0) + 1)
+          }
+          for (const [l, n] of Array.from(fresh)) {
+            const share = n / points.length
+            if (share >= 0.15 && (!a.overlay || share > a.overlay.share)) a.overlay = { share, cart: cartish(l) }
+          }
+        } catch {}
+        if (Date.now() - started < 12000) setTimeout(tick, 200)
+      }
+      tick()
+    })
+    // click (picks a size first when the store asks for one), and screenshot the moment the watcher sees something
+    let clicked: { ok: boolean; note: string } | null = null
+    const clickP = clickAddToCart(page).then((r) => (clicked = r))
+    const seenNow = () => page.evaluate(() => { const a = (window as any).__cxoAtc; return !!(a && (a.panel || a.message || a.overlay)) }).catch(() => false)
+    while (!clicked) {
+      await new Promise((r) => setTimeout(r, 300))
+      if (opts.screenshot && !tile && (await seenNow())) {
+        await new Promise((r) => setTimeout(r, 1200)) // let the drawer finish sliding in and fill
+        const b64 = await page.screenshot({ type: 'jpeg', quality: JPEG_QUALITY, encoding: 'base64' }).catch(() => null)
+        if (b64) tile = { label: 'desktop, right after clicking Add to cart', dataUrl: `data:image/jpeg;base64,${b64}` }
+      }
+    }
+    await clickP
+    const res = clicked as unknown as { ok: boolean; note: string }
+    const urlAfter = page.url()
+    const pathAfter = (() => { try { return new URL(urlAfter).pathname } catch { return '' } })()
+    const seen = await page.evaluate(() => (window as any).__cxoAtc as { panel?: { kind: string; text: string }; message?: string; overlay?: { share: number; cart: boolean } } | undefined).catch(() => undefined)
+    const after = await cartCount()
+    const added = typeof before === 'number' && typeof after === 'number' ? after > before : null
+    if (opts.screenshot && !tile) {
+      const b64 = await page.screenshot({ type: 'jpeg', quality: JPEG_QUALITY, encoding: 'base64' }).catch(() => null)
+      if (b64) tile = { label: 'desktop, a few seconds after clicking Add to cart', dataUrl: `data:image/jpeg;base64,${b64}` }
+    }
+    if (process.env.SCANV2_DEBUG) console.log('[atc]', url, JSON.stringify({ click: res.note, before, after, seen, path: pathAfter }))
+    const done = (kind: AddToCartFeedback['kind'], detail: string) => ({ kind, added, detail, ms: Date.now() - t0, tile })
+    // the store took the shopper to the cart or straight to checkout
+    if (urlAfter !== urlBefore && /\/(cart|checkouts?)(\/|$)/.test(pathAfter)) return done('cartPage', `went to ${pathAfter}`)
+    if (seen?.panel) return done(seen.panel.kind === 'drawer' ? 'drawer' : 'popup', seen.panel.text)
+    if (seen?.overlay?.cart) return done('drawer', `a cart panel covering ${Math.round(seen.overlay.share * 100)}% of the window`)
+    if (seen?.message) return done('message', seen.message)
+    if (/drawer opened/.test(res.note)) return done('drawer', 'a cart panel with a checkout button')
+    // something large appeared that we cannot read as a cart: never a fail
+    if (seen?.overlay) return unclear(`a layer covering ${Math.round(seen.overlay.share * 100)}% of the window appeared, not recognisable as a cart`)
+    if (!res.ok && added !== true) return unclear(`could not add the item: ${res.note}`)
+    // nothing seen: only a failure when the store's own cart confirms the item really went in
+    if (added !== true) return unclear(`no feedback seen, and the cart could not confirm the item (${res.note})`)
+    const headerAfter = await headerText()
+    return headerAfter && headerAfter !== headerBefore ? done('countOnly', 'only the header changed') : done('nothing', 'the item was added, nothing on screen changed')
+  }
+  try {
+    const p = run()
+    p.catch(() => {}) // after a timeout the window is closed under it: that late error is expected
+    return await Promise.race([p, new Promise<AddToCartFeedback & { tile?: Tile }>((r) => setTimeout(() => r(unclear('took too long')), 30000))])
+  } catch (e) {
+    return unclear(`failed (${String((e as Error)?.message || e).slice(0, 60)})`)
+  } finally {
+    const c = ctx as { close: () => Promise<void> } | null
+    if (c) await Promise.race([c.close().catch(() => {}), new Promise((r) => setTimeout(r, 3000))])
+  }
 }
 
 /**
@@ -3249,6 +3539,8 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
     ;(facts as Record<string, unknown>).network = netStats(desktop)
     // cheap (one product JSON fetch): the Live default-variant checkpoint uses it on every scan
     ;(facts as Record<string, unknown>).variants = await measureVariants(desktop).catch(() => null)
+    // the product's Google title and description, compared with the homepage and one other product (two background fetches)
+    if (detectPageTypeFromUrl(finalUrl) === 'product') (facts as Record<string, unknown>).seoTags = await Promise.race([readSeoTags(desktop), new Promise<null>((r) => setTimeout(() => r(null), 10000))]).catch(() => null)
     // the empty cart first (fresh browser, nothing added yet), then back to the product
     let emptyCart: Tile | undefined
     // cart checkpoints run on product scans only (they add the item there too)
@@ -3329,7 +3621,22 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
     await desktop.close().catch(() => {})
     mark('desktopCart')
 
+    // "Is it obvious the product was added to the cart?": click Add to cart in a private window and watch,
+    // alongside the phone visit (two tabs at most, as on free scans). Product pages, full reports and lab scans.
+    const atcP = opts.extended && detectPageTypeFromUrl(finalUrl) === 'product'
+      ? addToCartFeedback(browser, finalUrl, {
+          cookies: home ? [
+            { name: 'localization', value: home.country, domain: `.${new URL(finalUrl).hostname.replace(/^www\./, '')}`, path: '/' },
+            ...(home.currency ? [{ name: 'cart_currency', value: home.currency, domain: `.${new URL(finalUrl).hostname.replace(/^www\./, '')}`, path: '/' }] : []),
+          ] : [],
+        })
+      : null
     await (mobileP ?? runMobile())
+    if (atcP) {
+      const { tile: _tile, ...atc } = await atcP
+      ;(facts as Record<string, unknown>).addToCartFeedback = atc
+      if (process.env.SCANV2_DEBUG) console.log('[atc feedback]', JSON.stringify(atc))
+    }
     if (remoteP) {
       const r = await remoteP
       desktopCheckout = r.desktop
