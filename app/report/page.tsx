@@ -15,6 +15,7 @@ import { api, asset } from '@/lib/base'
 import { estimate, eur } from '@/lib/estimate'
 import { scoreOf, effortLabel, TONE, toneOf, SCORE_SCALE, type ScanResult } from '@/lib/report'
 import { callLink } from '@/lib/call'
+import { uncheckedAreas, type UncheckedArea } from '@/lib/fullReport/unchecked'
 
 
 type Area = 'site' | 'homepage' | 'category' | 'product' | 'cart' | 'checkout' | 'thankyou'
@@ -23,6 +24,8 @@ type Row = ScanResult & { area: Area }
 type Shot = { role: 'cart' | 'checkout' | 'thankyou'; device: Device; label: string; url: string; pins?: Located['pins'] }
 type Page = {
   key: 'homepage' | 'category' | 'product'; how: string; url: string; status: string
+  /** why the page failed (raw scan error; shown to the buyer only in plain words) */
+  error?: string | null
   located: { desktop: Located | null; mobile: Located | null } | null
   preview: { desktop: string | null; mobile: string | null } | null
   images: Shot[]
@@ -121,14 +124,21 @@ function ReportView({ data, id, reload }: { data: Report; id: string; reload: ()
   const est = estimate(data.answers.revenue || '', data.answers.aov || '', data.answers.cr || '')
   const date = new Date(data.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
 
-  const areas = useMemo(() => AREAS.map((a) => {
+  const areas = useMemo(() => {
+    const list: AreaSummary[] = AREAS.map((a) => {
     const rows = all.filter((r) => r.area === a.id)
     const j = rows.filter((r) => !isUnknown(r))
     // an area where we could check less than half is not scored: a 100 there would mean nothing
     const blind = rows.length > 0 && j.length < rows.length / 2
     const f = j.filter((r) => r.status !== 'na' && !r.coveredByShopify && !r.passed).sort(byImpact)
     return { ...a, rows, blind, fails: f, passed: j.filter((r) => r.passed), unknown: rows.filter((r) => isUnknown(r) && !r.check), check: rows.filter((r) => r.check), score: j.length && !blind ? scoreOf(j) : null, page: data.pages.find((p) => p.key === a.page) }
-  }).filter((a) => a.rows.length), [all, data.pages])
+    })
+    // a part whose page failed or was never found: shown as "could not be checked", never silently left out
+    const missing = uncheckedAreas(AREAS.map((a) => a.id as UncheckedArea), new Set(list.filter((a) => a.rows.length).map((a) => a.id)), data.pages)
+    return list
+      .map((a) => (missing.has(a.id as UncheckedArea) ? { ...a, blind: true, unchecked: missing.get(a.id as UncheckedArea) } : a))
+      .filter((a) => a.rows.length || a.unchecked)
+  }, [all, data.pages])
   // the thank-you tab: always there when the checkpoints exist, results once the buyer uploads
   const ty = data.thankYou
   const thank = useMemo<AreaSummary | null>(() => {
@@ -215,6 +225,8 @@ function ReportView({ data, id, reload }: { data: Report; id: string; reload: ()
         <Overview host={host} total={new Set(all.map((r) => r.ruleId)).size} fails={fails} est={est ? est.lift10 : null} score={scoreOf(judged)} areas={areas} go={go} />
       ) : current?.id === 'thankyou' && ty ? (
         <ThankYouView area={current} thankYou={ty} reportId={id} reload={reload} device={device} setDevice={setDevice} focus={focus} />
+      ) : current?.unchecked ? (
+        <UncheckedView area={current} host={host} />
       ) : current ? (
         <AreaView key={current.id} area={current} device={device} setDevice={setDevice} focus={focus} reportId={id} rescansLeft={data.rescansLeft ?? 0} reload={reload} />
       ) : null}
@@ -235,7 +247,9 @@ function ReportView({ data, id, reload }: { data: Report; id: string; reload: ()
 
 /* ── overview ───────────────────────────────────────────────────────────── */
 
-type AreaSummary = { id: Area; label: string; tab: string; blurb: string; blind: boolean; rows: Row[]; fails: Row[]; passed: Row[]; unknown: Row[]; check?: Row[]; score: number | null; page?: Page; shots?: Shot[] }
+type AreaSummary = { id: Area; label: string; tab: string; blurb: string; blind: boolean; rows: Row[]; fails: Row[]; passed: Row[]; unknown: Row[]; check?: Row[]; score: number | null; page?: Page; shots?: Shot[]
+  /** set when this part's page failed or was never found: the plain reason it could not be checked */
+  unchecked?: string }
 
 function Overview({ host, total, fails, est, score, areas, go }: { host: string; total: number; fails: Row[]; est: number | null; score: number; areas: AreaSummary[]; go: (t: Tab, id?: string) => void }) {
   const quick = fails.filter((r) => r.checkpoint?.priority === 'High' && r.checkpoint?.difficulty === 'Easy').length
@@ -275,7 +289,9 @@ function Overview({ host, total, fails, est, score, areas, go }: { host: string;
                 </div>
                 {t && <span className="mt-2.5 inline-block rounded-full px-2 py-0.5 text-[12px] font-semibold" style={{ background: t.bg, color: t.fg }}>{t.word}</span>}
                 <p className="mt-2 text-[13px] leading-[1.45] text-[var(--text-muted)]">
-                  {a.blind
+                  {a.unchecked
+                    ? <><b className="text-[var(--text)]">Could not be checked.</b> {a.unchecked}</>
+                    : a.blind
                     ? `We couldn't open it from our scan: ${a.unknown.length} checkpoints not checked`
                     : <>{a.fails.length ? <><b className="text-[var(--text)]">{a.fails.length} {a.fails.length === 1 ? 'issue' : 'issues'}</b> found in {checked} checkpoints</> : <>All {checked} checkpoints passed</>}{a.unknown.length ? `, ${a.unknown.length} we couldn't check` : ''}</>}
                 </p>
@@ -549,6 +565,24 @@ function ThankYouView({ area, thankYou, reportId, reload, device, setDevice, foc
       <AreaView key={`thankyou-${thankYou.at}`} area={area} device={device} setDevice={setDevice} focus={focus} reportId={reportId} rescansLeft={0} reload={reload} />
       <div className="mx-auto max-w-[1280px] px-[var(--gutter)] pt-4">
         <button type="button" onClick={() => setReplacing(true)} className="text-[14px] text-[var(--text-muted)] underline underline-offset-2 hover:text-[var(--text)]">Upload new screenshots</button>
+      </div>
+    </div>
+  )
+}
+
+/** A part of the report whose page failed or was never found: says so plainly, never a blank tab. */
+function UncheckedView({ area, host }: { area: AreaSummary; host: string }) {
+  return (
+    <div className="mx-auto max-w-[1280px] px-[var(--gutter)] pt-8">
+      <h1 className="font-[family-name:var(--font-display)] text-[clamp(24px,3vw,32px)] font-bold tracking-[-0.03em] text-[var(--text)]">{area.label}</h1>
+      <p className="mt-1 max-w-[720px] text-[15px] text-[var(--text-muted)]">{area.blurb}</p>
+      <div className="mt-6 max-w-[720px] rounded-[16px] border border-dashed border-[var(--border-strong)] px-5 py-5">
+        <p className="font-[family-name:var(--font-display)] text-[18px] font-bold text-[var(--text)]">This part could not be checked</p>
+        <p className="mt-2 text-[15px] leading-[1.6] text-[var(--text-muted)]">{area.unchecked}</p>
+        <p className="mt-3 text-[15px] leading-[1.6] text-[var(--text-muted)]">
+          {area.page?.url ? <>We tried <b className="text-[var(--text)]">{host}{pathOf(area.page.url) === '/' ? '' : pathOf(area.page.url)}</b>. </> : null}
+          The rest of your report is complete and its scores leave this part out. We have been notified: reply to the report email and we&apos;ll check it by hand.
+        </p>
       </div>
     </div>
   )

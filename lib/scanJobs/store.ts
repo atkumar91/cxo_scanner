@@ -38,6 +38,8 @@ export type ScanJob = {
     timing?: Record<string, unknown>
     // outbound prospects (lib/prospects.ts): scanned by us, no email, nothing sent
     prospect?: boolean; name?: string
+    // paid-order watchdog (lib/fullReport/watchdog): when it alerted on this report
+    watchdogAt?: string
   } | null
   origin: string | null
   status: JobStatus
@@ -144,6 +146,40 @@ export async function markAlerted(id: string): Promise<boolean> {
     console.warn(`[scan-job] alert claim failed ${id}: ${e instanceof Error ? e.message : String(e)}`)
   }
   return true
+}
+
+/**
+ * The sweeper's claim on a stuck job before running it again: status → `to`, attempts + 1.
+ * Only if the job is still in `from`, still quiet since `quietBefore` and still at `attempts`,
+ * so two sweeps (or a job that just moved) never start it twice. Returns the claimed job or null.
+ */
+export async function claimRetry(job: { id: string; status: JobStatus; attempts?: number | null }, to: JobStatus, quietBefore: string): Promise<ScanJob | null> {
+  const attempts = job.attempts || 0
+  let q = db().from(T).update({ status: to, attempts: attempts + 1, updated_at: new Date().toISOString() })
+    .eq('id', job.id).eq('status', job.status).lt('updated_at', quietBefore)
+  q = attempts ? q.eq('attempts', attempts) : q.or('attempts.is.null,attempts.eq.0')
+  const { data, error } = await q.select('*').maybeSingle()
+  if (error) throw new Error(error.message)
+  return (data as ScanJob) || null
+}
+
+export async function getJobByScanId(scanId: string): Promise<ScanJob | null> {
+  const { data, error } = await db().from(T).select('*').eq('scan_id', scanId).maybeSingle()
+  if (error) throw new Error(error.message)
+  return (data as ScanJob) || null
+}
+
+/**
+ * The paid-order watchdog's own once-only claim (answers.watchdogAt), separate from alerted_at so a
+ * later failure of the same report still alerts. True the first time only. Doesn't touch updated_at.
+ */
+export async function claimWatchdogAlert(id: string): Promise<boolean> {
+  const job = await getJob(id)
+  if (!job || job.answers?.watchdogAt) return false
+  const answers = { ...(job.answers || {}), watchdogAt: new Date().toISOString() }
+  const { data, error } = await db().from(T).update({ answers }).eq('id', id).is('answers->>watchdogAt', null).select('id').maybeSingle()
+  if (error) throw new Error(error.message)
+  return Boolean(data)
 }
 
 /** Every job whose scan_id starts with `prefix` (the pages of a full report), oldest first. */

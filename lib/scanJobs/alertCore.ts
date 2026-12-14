@@ -21,6 +21,8 @@ export type AlertInput = {
   error: string
   /** extra lines, e.g. every failed page of a report */
   details?: string[]
+  /** what happened, for the subject; default "Scan failed" / "Report failed" */
+  what?: string
 }
 
 export type AlertMail = { subject: string; text: string; html: string }
@@ -64,7 +66,8 @@ export function alertEmail(job: AlertJob, input: AlertInput, now: number): Alert
   const error = (input.error || 'no reason given').slice(0, 500)
   const test = isTestAlert(job)
   const label = kind === 'report' ? orderLabel(job.scan_id) : null
-  const subject = `${test ? '[TEST] ' : ''}${kind === 'report' ? 'Report' : 'Scan'} failed · ${store} · ${step}${label ? ` · ${label}` : ''}`
+  const what = input.what || `${kind === 'report' ? 'Report' : 'Scan'} failed`
+  const subject = `${test ? '[TEST] ' : ''}${what} · ${store} · ${step}${label ? ` · ${label}` : ''}`
 
   const started = Date.parse(job.created_at)
   const ended = job.updated_at ? Date.parse(job.updated_at) : now

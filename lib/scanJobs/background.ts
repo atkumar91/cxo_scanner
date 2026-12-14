@@ -11,7 +11,8 @@ import { randomUUID } from 'crypto'
 import { selfOrigin } from './runServer'
 import { createJob, completeJob, getJob, markEmailed, mergeAnswers, moveStatus, setJobEmail, setStep, updateDoneSnapshot, type ScanJob, type ScanSnapshot } from './store'
 import type { JobStep } from './steps'
-import { resultsEmailFor } from './finish'
+import { alertLowCoverage, resultsEmailFor } from './finish'
+import { lowCoverage } from '@/lib/report'
 import { failAndAlert } from './alert'
 import { deleteEvidence } from './evidence'
 import { detectPageTypeFromUrl } from '@/lib/conversionCheckpoints/pageType'
@@ -185,6 +186,8 @@ async function sendResultsOnce(job: ScanJob): Promise<void> {
   if (job.status !== 'done' || !job.snapshot || !job.email) return
   if (!(await markEmailed(job.id))) return
   await setStep(job.id, 'email')
+  // same rule as the classic scan (finish.ts): no results email on a score built on a few checks
+  if (lowCoverage((job.snapshot.results || []) as { status?: string }[])) { await alertLowCoverage(job, job.snapshot); return }
   const eligible = await reportEligibility(job.snapshot.scanUrl || job.url).catch(() => ({ ok: true }))
   const mail = resultsEmailFor(job, job.snapshot, { reportOk: eligible.ok })
   await sendEmail({ to: job.email, ...mail }).catch((e) => console.error('[bg-scan] results email failed', job.id, e))
