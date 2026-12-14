@@ -62,7 +62,8 @@ async function rejudgeOne(id: string, current: Map<string, ScanRule>, fresh: Fre
   // (?niche= corrects a wrong one; it is saved with the re-judge)
   const keep = nicheOverride || scan.niche
   if (keep) (ev as { knownNiche?: string }).knownNiche = keep
-  const { results, niche } = await judgeEvidence(ev, rules, apiKey, { guards, gallery })
+  // a scan must not be taught with a crop of itself or of its own store (lib/scanV2/examples.ts)
+  const { results, niche } = await judgeEvidence(ev, rules, apiKey, { guards, gallery, exceptLabId: scan.id, exceptStore: (() => { try { return new URL(scan.url).hostname.replace(/^www\./, '') } catch { return undefined } })() })
   if (dry) {
     // nothing saved: per checkpoint, the live answer and the answer with the proposed wording, next to the label
     const was = new Map(scan.answers.map((a) => [a.id, a.answer]))

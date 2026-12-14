@@ -141,7 +141,7 @@ async function galleryTiles(ev: Evidence): Promise<Tile[]> {
 /** Minified files and browser caching: Shopify handles its own, apps often do not. */
 const APP_CAUSED = new Set(['rec18dg644AXcffV0', 'receyw3XXgQfA6ylx', 'recJIKYF3A1cqKzEn'])
 
-export async function judgeEvidence(ev: Evidence, rules: Rule[], apiKey: string, opts: { guards?: boolean; gallery?: boolean; referee?: boolean; memory?: boolean } = {}) {
+export async function judgeEvidence(ev: Evidence, rules: Rule[], apiKey: string, opts: { guards?: boolean; gallery?: boolean; referee?: boolean; memory?: boolean; exceptLabId?: string; exceptStore?: string } = {}) {
   if (opts.gallery) (ev as { useGallery?: boolean }).useGallery = true
   ev.sellsOnline = sellsOnline(ev)
   await backfillDiscounts(ev)
@@ -185,7 +185,7 @@ export async function judgeEvidence(ev: Evidence, rules: Rule[], apiKey: string,
   const recalled = opts.memory ? await recall(ev, aiRules) : { verdicts: new Map<string, Verdict>(), niche: undefined }
   const freshRules = aiRules.filter((r) => !recalled.verdicts.has(r.id))
   // Louis's past corrections, for checkpoints where a measurement showed they help (lib/lab/teach.ts)
-  const fresh = freshRules.length ? await judge(ev, freshRules, apiKey, { examples: await loadJudgeExamples(freshRules) }) : { niche: recalled.niche as Niche, verdicts: [] as Verdict[], usage: { calls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 } }
+  const fresh = freshRules.length ? await judge(ev, freshRules, apiKey, { examples: await loadJudgeExamples(freshRules, { exceptLabId: opts.exceptLabId, exceptStore: opts.exceptStore }) }) : { niche: recalled.niche as Niche, verdicts: [] as Verdict[], usage: { calls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 } }
   const niche = (recalled.verdicts.size && recalled.niche) || fresh.niche
   const verdicts = [...fresh.verdicts, ...Array.from(recalled.verdicts.values())]
   const usage = fresh.usage

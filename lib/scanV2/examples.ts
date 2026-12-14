@@ -10,6 +10,7 @@ export type TeachSet = { checkpoint: string; examples: TeachExample[]; active: b
 
 export const MAX_EXAMPLES = 3
 export const EXAMPLES_HEADER = 'WORKED EXAMPLES FROM OTHER STORES (already judged by CXO studio; they show how to apply the rule, they are not this page):'
+export const EXAMPLES_FOOTER = 'End of examples. Judge THIS page only. Reply with the JSON object only.'
 const WORD: Record<string, string> = { pass: 'PASS', fail: 'FAIL', na: 'NOT RELEVANT' }
 
 export function emptySet(checkpoint: string, now: string): TeachSet {
@@ -36,12 +37,13 @@ export function removeExample(set: TeachSet, id: string, now: string): TeachSet 
 
 /** The examples a judge call gets, per checkpoint it judges: active sets only (unless measuring), at most 3,
  *  never one cropped from the scan being judged. */
-export function examplesFor(rules: { id: string }[], sets: TeachSet[], opts: { exceptLabId?: string; includeInactive?: boolean } = {}): Record<string, TeachExample[]> {
+export function examplesFor(rules: { id: string }[], sets: TeachSet[], opts: { exceptLabId?: string; exceptStore?: string; includeInactive?: boolean } = {}): Record<string, TeachExample[]> {
   const ids = new Set(rules.map((r) => r.id))
   const out: Record<string, TeachExample[]> = {}
   for (const s of sets) {
     if (!ids.has(s.checkpoint) || (!s.active && !opts.includeInactive)) continue
-    const list = s.examples.filter((e) => e.labId !== opts.exceptLabId).slice(0, MAX_EXAMPLES)
+    // never the page being judged, nor another scan of the same store: that would hand the AI the answer
+    const list = s.examples.filter((e) => e.labId !== opts.exceptLabId && (!opts.exceptStore || e.store !== opts.exceptStore)).slice(0, MAX_EXAMPLES)
     if (list.length) out[s.checkpoint] = list
   }
   return out
@@ -94,5 +96,19 @@ export function exampleBlocks(group: { id: string; title?: string }[], examples:
       out.push({ type: 'text', text: exampleText(r, ex) })
       out.push({ type: 'image_url', imageUrl: { url: ex.dataUrl } })
     }
-  return out.length ? [{ type: 'text', text: EXAMPLES_HEADER }, ...out] : []
+  return out.length ? [{ type: 'text', text: EXAMPLES_HEADER }, ...out, { type: 'text', text: EXAMPLES_FOOTER }] : []
 }
+
+/** Checkpoints production answers without the plain judge (a second look by another model, or code that
+ *  measures the page) can't be measured with and without examples: the numbers would not be what customers get. */
+export function canMeasure(id: string, settled: { doubleCheck: string[]; measured: string[] }): boolean {
+  return !settled.doubleCheck.includes(id) && !settled.measured.includes(id)
+}
+
+/** The work's result, or `fallback` when it fails or takes longer than `ms` (a scan must not wait on examples). */
+export function raceTimeout<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<T>((resolve) => { timer = setTimeout(() => resolve(fallback), ms) })
+  return Promise.race([work.catch(() => fallback), late]).finally(() => clearTimeout(timer))
+}
+

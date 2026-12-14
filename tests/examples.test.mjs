@@ -76,11 +76,37 @@ import { exampleBlocks } from '../lib/scanV2/examples.ts'
 test('example blocks: header, then each example\'s words and picture, for the group\'s checkpoints only', () => {
   const group = [{ id: 'rec1', title: 'Reviews' }, { id: 'rec2' }]
   const examples = { rec1: [{ answer: 'fail', why: 'stars only', dataUrl: 'data:image/jpeg;base64,AA' }], rec9: [{ answer: 'pass', why: 'x', dataUrl: 'data:,' }] }
-  assert.deepEqual(exampleBlocks(group, examples), [
+  assert.deepEqual(exampleBlocks(group, examples).slice(0, 3), [
     { type: 'text', text: EXAMPLES_HEADER },
     { type: 'text', text: '[example for rec1 "Reviews": correct answer FAIL, because stars only]' },
     { type: 'image_url', imageUrl: { url: 'data:image/jpeg;base64,AA' } },
   ])
+  assert.equal(exampleBlocks(group, examples).length, 4)
   assert.deepEqual(exampleBlocks(group, {}), [])
   assert.deepEqual(exampleBlocks(group, undefined), [])
+})
+
+import { canMeasure, raceTimeout } from '../lib/scanV2/examples.ts'
+
+test('a scan never sees an example from the same store', () => {
+  const a = { ...fill(3), active: true }
+  a.examples[1] = { ...a.examples[1], store: 'other.com' }
+  assert.deepEqual(examplesFor([{ id: 'rec1' }], [a], { exceptStore: 's.com' }).rec1.map((e) => e.id), ['e1'])
+})
+
+test('examples end with the reply instruction, so the last picture is not taken for the page', () => {
+  const blocks = exampleBlocks([{ id: 'rec1' }], { rec1: [{ answer: 'fail', why: 'w', dataUrl: 'd' }] })
+  assert.deepEqual(blocks.at(-1), { type: 'text', text: 'End of examples. Judge THIS page only. Reply with the JSON object only.' })
+})
+
+test('checkpoints production settles another way cannot be measured', () => {
+  assert.equal(canMeasure('rec1', { doubleCheck: ['rec9'], measured: ['rec8'] }), true)
+  assert.equal(canMeasure('rec9', { doubleCheck: ['rec9'], measured: [] }), false)
+  assert.equal(canMeasure('rec8', { doubleCheck: [], measured: ['rec8'] }), false)
+})
+
+test('raceTimeout gives the fallback when the work is too slow, or fails', async () => {
+  assert.equal(await raceTimeout(new Promise((r) => setTimeout(() => r('late'), 200)), 20, 'fallback'), 'fallback')
+  assert.equal(await raceTimeout(Promise.resolve('fast'), 200, 'fallback'), 'fast')
+  assert.equal(await raceTimeout(Promise.reject(new Error('x')), 200, 'fallback'), 'fallback')
 })

@@ -80,16 +80,16 @@ export function TeachBlock({ checkpoint, set, labKey, onChange }: { checkpoint: 
         ))}
       </div>
       <div className="flex flex-wrap items-center gap-2 text-sm">
-        {!estimate && <button type="button" className="cxo-btn cxo-btn-ghost" onClick={() => measure(false)}>Measure</button>}
+        {!estimate && <button type="button" className="cxo-btn cxo-btn-ghost" disabled={state === 'Working…'} onClick={() => measure(false)}>Measure</button>}
         {estimate && (
           <>
-            <span className="text-xs">Judges this checkpoint again on {estimate.scans} labelled scans, with and without the examples: about {estimate.calls} AI calls, ≈ ${estimate.estimatedUsd}.</span>
-            <button type="button" className="cxo-btn cxo-btn-primary" disabled={!estimate.scans} onClick={() => measure(true)}>Run</button>
+            <span className="text-xs">Judges this checkpoint again on {estimate.scans} labelled scans, with and without the examples (the AI&apos;s own answer, before guards and second looks): about {estimate.calls} AI calls, ≈ ${estimate.estimatedUsd}. Takes up to 4 minutes.</span>
+            <button type="button" className="cxo-btn cxo-btn-primary" disabled={!estimate.scans || state === 'Working…'} onClick={() => measure(true)}>Run</button>
             <button type="button" className="text-xs underline" onClick={() => setEstimate(null)}>Cancel</button>
           </>
         )}
         {set.active
-          ? <button type="button" className="cxo-btn cxo-btn-ghost" onClick={() => toggle(false)}>Turn off</button>
+          ? <button type="button" className="cxo-btn cxo-btn-ghost" onClick={() => toggle(false)} title="Real scans stop using them within 10 minutes (each server keeps them cached that long)">Turn off</button>
           : m && <button type="button" className="cxo-btn cxo-btn-ghost" onClick={() => toggle(true)} title="Allowed only when the last measurement showed they help a checkpoint under 90%">Turn on</button>}
         {state && <span className="text-xs text-[var(--text-muted)]">{state}</span>}
       </div>
