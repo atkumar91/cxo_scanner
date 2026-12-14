@@ -18,13 +18,15 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
       return NextResponse.json({ id: scan.id, facts: ev?.facts ?? null, mobileFacts: ev?.mobileFacts ?? null })
     }
     // history holds earlier answers: never sent, or labelling would not be blind
-    const { history, rules: _rules, ...rest } = scan
+    const { history, rules, ...rest } = scan
+    // "Seen in" per checkpoint, so the label page opens on the screenshots it is about (lib/lab/labelling.ts)
+    const seenIn = new Map((rules || []).map((r) => [r.id, (r as { seenIn?: string[] }).seenIn || []] as const))
     return NextResponse.json({
       ...rest,
       runs: (history?.length || 0) + 1,
       judgedAt: scan.judgedAt,
       // in page order, with the reason a checkpoint is left out of labelling
-      checkpoints: labelQueue(scan).map((c) => ({ ...c, blindCheck: isBlindCheck(scan.id, c.id) })),
+      checkpoints: labelQueue(scan).map((c) => ({ ...c, blindCheck: isBlindCheck(scan.id, c.id), seenIn: seenIn.get(c.id) || [] })),
       modes,
       notes,
       hiddenText,

@@ -45,6 +45,9 @@ test('focus: the screenshots a checkpoint is about first, never hide everything'
   assert.deepEqual(focusTiles(T, ['Header', 'Footer']), { focus: [0, 3], rest: [1, 2] })
   for (const seen of [[], undefined, ['Page sections']]) assert.deepEqual(focusTiles(T, seen), { focus: [0, 1, 2, 3], rest: [] })
   assert.deepEqual(focusTiles(T, [], 'Header'), { focus: [0], rest: [1, 2, 3] })
+  // real Airtable values: the menu button sits in the header (the opened menu has its own tab); Anywhere = whole page
+  assert.deepEqual(focusTiles(T, ['Header', 'Menu']), { focus: [0], rest: [1, 2, 3] })
+  assert.deepEqual(focusTiles(T, ['Anywhere']), { focus: [0, 1, 2, 3], rest: [] })
   assert.deepEqual(focusTiles([], ['Footer']), { focus: [], rest: [] })
 })
 

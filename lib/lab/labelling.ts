@@ -36,7 +36,8 @@ export function unsureItems(scans: ScanLabels[]) {
   return out
 }
 
-const TOP = new Set(['First screen', 'Header', 'Buy box', 'Pop-up or banner'])
+// Menu: on the desktop and mobile tabs its button sits in the header; the opened menu has its own tab
+const TOP = new Set(['First screen', 'Header', 'Menu', 'Buy box', 'Pop-up or banner'])
 const FOOTER = 'Footer'
 
 /**

@@ -9,11 +9,11 @@
 import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ExampleCrop } from './ExampleCrop'
-import { canSaveUnsure, keyAction } from '@/lib/lab/labelling'
+import { canSaveUnsure, focusTiles, keyAction } from '@/lib/lab/labelling'
 import { api } from '@/lib/base'
 
 type Label = 'pass' | 'fail' | 'na' | 'skip'
-type Checkpoint = { id: string; title: string; blindCheck?: boolean; status?: string; device?: string; pass?: string; fail?: string; na?: string; nicheNotes?: string; pageTypeIds?: string[]; area?: string; method?: string; skip?: 'measured' | 'niche' }
+type Checkpoint = { id: string; title: string; seenIn?: string[]; blindCheck?: boolean; status?: string; device?: string; pass?: string; fail?: string; na?: string; nicheNotes?: string; pageTypeIds?: string[]; area?: string; method?: string; skip?: 'measured' | 'niche' }
 type Answer = { id: string; answer: string; reason: string; coveredByShopify?: boolean; rule?: string; seen?: string[]; by?: string; second?: { answer: string; reason: string } }
 type Scan = {
   id: string
@@ -229,7 +229,9 @@ export default function LabScan({ params }: { params: { id: string } }) {
     window.setTimeout(() => noteRef.current?.focus(), 0)
   }, [cp, notes, setLabel])
 
-  useEffect(() => setAsking(false), [cp?.id])
+  // the rest of the page's screenshots stay folded until asked for, per checkpoint
+  const [wholePage, setWholePage] = useState(false)
+  useEffect(() => { setAsking(false); setWholePage(false) }, [cp?.id])
 
   // a link to one checkpoint (#rec…, from the Unsure list or calibration): open the page on it
   useEffect(() => {
@@ -260,6 +262,9 @@ export default function LabScan({ params }: { params: { id: string } }) {
     const list = (scan?.images || []).filter((img) => tabOf(img.label) === tab)
     return tab === 'cart' ? [...list].sort((a, b) => cartRank(a.label) - cartRank(b.label)) : list
   }, [scan, tab])
+  // desktop and mobile: open on the screenshots the checkpoint is about ("Seen in", else its page area)
+  const focus = useMemo(() => (tab === 'desktop' || tab === 'mobile') && cp ? focusTiles(images.map((x) => x.label), cp.seenIn, cp.area) : { focus: images.map((_, n) => n), rest: [] as number[] }, [images, tab, cp])
+  const shownImages = useMemo(() => (wholePage ? images : focus.focus.map((n) => images[n])), [images, focus, wholePage])
   const done = scan ? scan.checkpoints.filter((c) => labels[c.id]).length : 0
   const q = key ? `?key=${encodeURIComponent(key)}` : ''
 
@@ -498,9 +503,14 @@ export default function LabScan({ params }: { params: { id: string } }) {
               images.length === 0 && <p className="text-sm text-[var(--text-muted)]">No {tab === 'menu' ? 'menu' : tab} screenshots for this scan.</p>
             )}
             <div className="flex flex-col gap-3">
-              {images.map((img) => (
+              {shownImages.map((img) => (
                 <ExampleCrop key={img.url} img={img} checkpointId={cp.id} checkpointTitle={cp.title} store={host} labKey={key} mobile={/^mobile/i.test(img.label)} onBroken={refreshImages} />
               ))}
+              {!wholePage && focus.rest.length > 0 && (
+                <button type="button" onClick={() => setWholePage(true)} className="self-start rounded-[var(--radius-md)] border border-[var(--border)] px-3 py-2 text-sm text-[var(--text-muted)] hover:text-[var(--text)]">
+                  Show the whole page ({focus.rest.length} more screenshot{focus.rest.length === 1 ? '' : 's'})
+                </button>
+              )}
             </div>
           </section>
         </div>

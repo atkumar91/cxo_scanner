@@ -22,9 +22,9 @@ Pure `focusTiles(labels: string[], seenIn: string[], area?: string): { focus: nu
 
 | Seen in / area | Shown first |
 |---|---|
-| First screen, Header, Buy box, Pop-up or banner | the first tile (top of the page) |
+| First screen, Header, Menu, Buy box, Pop-up or banner | the first tile (top of the page; Menu's button sits in the header, the opened menu has its own tab) |
 | Footer | tiles whose label says footer / page bottom (else the last tile) |
-| Gallery, Page sections, Page code, none | all tiles (no focus) |
+| Gallery, Page sections, Page code, Anywhere, none | all tiles (no focus) |
 
 (Menu, Cart and checkout already switch tab.) Several values → the union. The page shows the focus tiles, then a
 "Show the whole page (n more screenshots)" toggle for the rest (remembered per page view). The "Teach / Good
