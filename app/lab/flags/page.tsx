@@ -35,8 +35,41 @@ function Shots({ labId, k }: { labId: string; k: string }) {
   )
 }
 
-function FlagRow({ f, k, q }: { f: LabFlag; k: string; q: string }) {
+/** AI was right / AI was wrong: saved as a lab label (pass, fail or not relevant), with an optional why. */
+function Decide({ f, k, onDone }: { f: LabFlag; k: string; onDone: (flag: LabFlag, note: string) => void }) {
+  const [why, setWhy] = useState('')
+  const [pick, setPick] = useState<'' | 'pass' | 'fail' | 'na'>('')
+  const [state, setState] = useState('')
+  // the right answer must be picked when "wrong" doesn't say it (not relevant, couldn't check), or to say "not relevant"
+  const needsPick = f.answer === 'na' || f.answer === 'unknown'
+  const send = async (verdict: 'right' | 'wrong' | 'undo') => {
+    setState('saving')
+    const r = await fetch(api(`/lab/flags/decide${k ? `?key=${encodeURIComponent(k)}` : ''}`), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ labId: f.labId, checkpoint: f.checkpoint, verdict, label: verdict === 'wrong' && pick ? pick : undefined, why }) })
+    const d = await r.json().catch(() => ({}))
+    if (!r.ok) return setState(d.error || 'Not saved')
+    setState('')
+    onDone(d.flag, verdict === 'undo' ? 'Undone' : d.label ? `Labelled ${WORD[d.label]}${d.replaced ? ` (replaced ${WORD[d.replaced] || d.replaced})` : ''}` : 'Decided, no label (couldn\'t check)')
+  }
+  if (f.decision) return <button type="button" disabled={state === 'saving'} onClick={() => send('undo')} className="self-start text-sm text-[var(--text-muted)] underline">Undo decision</button>
+  const others = (['pass', 'fail', 'na'] as const).filter((x) => x !== f.answer)
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-2">
+      <input value={why} onChange={(e) => setWhy(e.target.value)} maxLength={500} placeholder="Why, in one line (optional)" className="min-w-0 flex-1 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-sm" />
+      <button type="button" disabled={state === 'saving'} onClick={() => send('right')} className="cxo-btn cxo-btn-ghost">AI was right</button>
+      <select value={pick} onChange={(e) => setPick(e.target.value as typeof pick)} aria-label="The right answer" className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm">
+        <option value="">{needsPick ? 'Right answer…' : `Right answer: ${WORD[others[0]]}`}</option>
+        {others.map((x) => <option key={x} value={x}>{WORD[x]}</option>)}
+      </select>
+      <button type="button" disabled={state === 'saving' || (needsPick && !pick)} onClick={() => send('wrong')} className="cxo-btn cxo-btn-ghost">AI was wrong</button>
+      {state && state !== 'saving' && <span className="text-xs text-[var(--result-fail-fg)]">{state}</span>}
+    </div>
+  )
+}
+
+function FlagRow({ f: initial, k, q }: { f: LabFlag; k: string; q: string }) {
   const [open, setOpen] = useState(false)
+  const [f, setF] = useState(initial)
+  const [note, setNote] = useState('')
   return (
     <div className="flex flex-col gap-1.5 px-4 py-3">
       <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
@@ -49,6 +82,8 @@ function FlagRow({ f, k, q }: { f: LabFlag; k: string; q: string }) {
       </div>
       <p className="text-sm leading-relaxed text-[var(--text-muted)]">AI&apos;s reason: {f.reason || '(none)'}</p>
       <p className="text-sm leading-relaxed">{f.comment ? <>Customer: &ldquo;{f.comment}&rdquo;</> : <span className="text-[var(--text-muted)]">No comment</span>}</p>
+      <Decide f={f} k={k} onDone={(next, n) => { setF(next); setNote(n) }} />
+      {note && <p className="text-xs text-[var(--text-muted)]">{note}</p>}
       {open && (
         <div className="mt-2 flex flex-col gap-2">
           <Shots labId={f.labId} k={k} />

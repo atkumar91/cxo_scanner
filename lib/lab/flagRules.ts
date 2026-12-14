@@ -137,3 +137,34 @@ export async function recordFlagWith(deps: FlagDeps, input: { jobId: string; che
   await deps.saveFlag(mergeFlag(await deps.getFlag(labId, input.checkpoint), next))
   return { ok: true }
 }
+
+/**
+ * Louis's decision on a flag, applied to the lab scan's labels: the new labels and the flag to save.
+ * The label from before the first decision is kept on the flag, so "undo" (and deciding again) can put it back.
+ */
+export function applyDecision(
+  flag: LabFlag,
+  labels: Record<string, string>,
+  input: { verdict: 'right' | 'wrong' | 'undo'; label?: FlagLabel; why?: string },
+  now: string,
+): { labels: Record<string, string>; flag: LabFlag; label: FlagLabel | null; replaced?: string } | { error: string } {
+  const cp = flag.checkpoint
+  // start from the labels as they were before any earlier decision on this flag
+  const base = { ...labels }
+  if (flag.decision?.label) {
+    if (flag.decision.previous) base[cp] = flag.decision.previous
+    else delete base[cp]
+  }
+  if (input.verdict === 'undo') {
+    if (!flag.decision) return { error: 'this flag is not decided' }
+    const { decision: _gone, ...open } = flag
+    return { labels: base, flag: open, label: null }
+  }
+  const r = labelForDecision(flag.answer, input.verdict, input.label)
+  if ('error' in r) return r
+  const previous = flag.decision ? flag.decision.previous : labels[cp]
+  const next = { ...base }
+  if (r.label) next[cp] = r.label
+  const decision = { verdict: input.verdict, ...(r.label ? { label: r.label } : {}), ...(previous ? { previous } : {}), ...(input.why?.trim() ? { why: input.why.trim().slice(0, 500) } : {}), at: now }
+  return { labels: next, flag: { ...flag, decision }, label: r.label, ...(previous && r.label && previous !== r.label ? { replaced: previous } : {}) }
+}

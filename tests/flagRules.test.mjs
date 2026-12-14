@@ -139,3 +139,44 @@ test('flagging twice keeps one record with the first date', async () => {
   assert.equal(saved[0].at, '2026-12-01T00:00:00.000Z')
   assert.deepEqual(saved[0].decision, first.decision)
 })
+
+import { applyDecision } from '../lib/lab/flagRules.ts'
+
+const flag = (answer, decision) => ({ ...flagFromRow({ ruleId: 'rec1', status: answer }, ctx), ...(decision ? { decision } : {}) })
+const NOW = '2026-12-14T12:00:00.000Z'
+
+test('"AI was wrong" on a fail labels it pass and remembers the old label', () => {
+  const r = applyDecision(flag('fail'), { rec1: 'fail', other: 'na' }, { verdict: 'wrong', why: 'reviews are in a tab' }, NOW)
+  assert.deepEqual(r.labels, { rec1: 'pass', other: 'na' })
+  assert.equal(r.label, 'pass')
+  assert.equal(r.replaced, 'fail')
+  assert.deepEqual(r.flag.decision, { verdict: 'wrong', label: 'pass', previous: 'fail', why: 'reviews are in a tab', at: NOW })
+})
+
+test('"AI was right" on couldn\'t check labels nothing and closes the flag', () => {
+  const r = applyDecision(flag('unknown'), {}, { verdict: 'right' }, NOW)
+  assert.deepEqual(r.labels, {})
+  assert.equal(r.label, null)
+  assert.equal(r.flag.decision.verdict, 'right')
+})
+
+test('an impossible decision is refused', () => {
+  assert.ok('error' in applyDecision(flag('na'), {}, { verdict: 'wrong' }, NOW))
+})
+
+test('undo restores the label from before the decision, or removes it', () => {
+  const decided = applyDecision(flag('fail'), { rec1: 'fail' }, { verdict: 'wrong' }, NOW)
+  const back = applyDecision(decided.flag, decided.labels, { verdict: 'undo' }, NOW)
+  assert.deepEqual(back.labels, { rec1: 'fail' })
+  assert.equal(back.flag.decision, undefined)
+  const fresh = applyDecision(flag('fail'), {}, { verdict: 'wrong' }, NOW)
+  assert.deepEqual(applyDecision(fresh.flag, fresh.labels, { verdict: 'undo' }, NOW).labels, {})
+  assert.ok('error' in applyDecision(flag('fail'), {}, { verdict: 'undo' }, NOW))
+})
+
+test('deciding again keeps the label from before the first decision', () => {
+  const first = applyDecision(flag('fail'), { rec1: 'na' }, { verdict: 'wrong' }, NOW)
+  const second = applyDecision(first.flag, first.labels, { verdict: 'right' }, NOW)
+  assert.equal(second.labels.rec1, 'fail')
+  assert.equal(second.flag.decision.previous, 'na')
+})
