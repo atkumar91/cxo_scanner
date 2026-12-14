@@ -11,7 +11,7 @@ import os from 'os'
 import path from 'path'
 import { launchPuppeteerBrowser, type LaunchedBrowser } from '@/lib/puppeteer/launchPuppeteer'
 import { detectPageTypeFromUrl, type UrlPageType } from '@/lib/conversionCheckpoints/pageType'
-import { isOrderOrPaymentRequest, isSafeCheckoutField, isSafeProductField, minQuantity, pickAgeYes } from './checkoutSafety'
+import { GUARD_URL_PATTERNS, isOrderOrPaymentRequest, isSafeCheckoutField, isSafeProductField, minQuantity, pickAgeYes } from './checkoutSafety'
 import { addNote } from './captureGaps'
 import { retryOnce, settleBy } from './deadline'
 
@@ -19,26 +19,39 @@ import { retryOnce, settleBy } from './deadline'
  *  with interception on, a second listener answering the same request throws). */
 const GUARDED = new WeakSet<Page>()
 type GuardedRequest = { url: () => string; method: () => string; postData: () => string | undefined; abort: () => Promise<void> }
-/** Never place an order, never send card data: abort it, say so loudly (no body: it can hold an address). */
+/** Say so loudly; host and path only (the body can hold an address). */
+function logBlocked(url: string) {
+  let where = url
+  try { const u = new URL(url); where = `${u.host}${u.pathname}` } catch {}
+  console.error(`[capture] BLOCKED order/payment request ${where}`)
+}
+/** Never place an order, never send card data: abort it (pages with our own interception, see prepare). */
 function blockOrder(req: GuardedRequest): boolean {
   if (!isOrderOrPaymentRequest({ url: req.url(), method: req.method(), postData: req.postData() })) return false
-  let where = req.url()
-  try { const u = new URL(where); where = `${u.host}${u.pathname}` } catch {}
-  console.error(`[capture] BLOCKED order/payment request ${where}`)
+  logBlocked(req.url())
   void req.abort().catch(() => {})
   return true
 }
-/** Pages that never ran prepare() (Browserbase checkout, SCANV2_NOBLOCK): the same guard, nothing else blocked. */
+/**
+ * Pages that never ran prepare() (Browserbase checkout, SCANV2_NOBLOCK): Chrome pauses only the requests in
+ * GUARD_URL_PATTERNS for the same check; every other request runs untouched, so a busy server can't slow
+ * the remote checkout down (whole-page interception would make each request wait for us).
+ */
 async function guardOrders(page: Page) {
   if (GUARDED.has(page)) return
   GUARDED.add(page)
-  await page.setRequestInterception(true).catch(() => {})
-  page.on('request', (req) => {
-    try {
-      if (blockOrder(req)) return
-      void req.continue().catch(() => {})
-    } catch {}
+  const cdp = await page.createCDPSession().catch(() => null)
+  if (!cdp) return
+  type Paused = { requestId: string; request: { url: string; method: string; postData?: string; postDataEntries?: { bytes?: string }[] } }
+  cdp.on('Fetch.requestPaused', (e: Paused) => {
+    const r = e.request
+    const postData = r.postData ?? (r.postDataEntries || []).map((x) => Buffer.from(x.bytes || '', 'base64').toString('utf8')).join('')
+    if (isOrderOrPaymentRequest({ url: r.url, method: r.method, postData })) {
+      logBlocked(r.url)
+      void cdp.send('Fetch.failRequest', { requestId: e.requestId, errorReason: 'BlockedByClient' }).catch(() => {})
+    } else void cdp.send('Fetch.continueRequest', { requestId: e.requestId }).catch(() => {})
   })
+  await cdp.send('Fetch.enable', { patterns: GUARD_URL_PATTERNS.map((urlPattern) => ({ urlPattern, requestStage: 'Request' as const })) }).catch(() => {})
 }
 
 export type Tile = { label: string; dataUrl: string }

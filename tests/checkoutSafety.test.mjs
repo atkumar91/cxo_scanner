@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { CHECKOUT_FIELDS, isSafeCheckoutField, isSafeProductField, isOrderOrPaymentRequest, AGE_QUESTION, AGE_YES, minQuantity, pickAgeYes } from '../lib/scanV2/checkoutSafety.ts'
+import { CHECKOUT_FIELDS, isSafeCheckoutField, isSafeProductField, isOrderOrPaymentRequest, AGE_QUESTION, AGE_YES, minQuantity, pickAgeYes, GUARD_URL_PATTERNS, matchesGuardPattern } from '../lib/scanV2/checkoutSafety.ts'
 
 test('only the five address fields may be filled in checkout', () => {
   assert.deepEqual([...CHECKOUT_FIELDS], ['countryCode', 'zone', 'address1', 'postalCode', 'city'])
@@ -25,7 +25,7 @@ test('email, phone and contact fields in a product form are never filled', () =>
 const shop = 'https://store.example.com'
 test('order and payment requests are aborted', () => {
   assert.equal(isOrderOrPaymentRequest({ url: `${shop}/checkouts/unstable/graphql?operationName=SubmitForCompletion`, method: 'POST', postData: '{"operationName":"SubmitForCompletion"}' }), true)
-  assert.equal(isOrderOrPaymentRequest({ url: `${shop}/checkouts/unstable/graphql`, method: 'POST', postData: '{"query":"mutation submitForCompletion"}' }), true)
+  assert.equal(isOrderOrPaymentRequest({ url: `${shop}/checkouts/unstable/graphql`, method: 'POST', postData: '{"query":"mutation SubmitForCompletion($input: NegotiationInput!) { submitForCompletion(input: $input) { id } }"}' }), true)
   assert.equal(isOrderOrPaymentRequest({ url: 'https://deposit.us.shopifycs.com/sessions', method: 'POST' }), true)
   assert.equal(isOrderOrPaymentRequest({ url: 'https://checkout.pci.shopifyinc.com/sessions', method: 'POST' }), true)
   assert.equal(isOrderOrPaymentRequest({ url: `${shop}/checkouts/abc?previous_step=payment_method`, method: 'POST' }), true)
@@ -69,4 +69,24 @@ test('age gate: nothing is clicked on other dialogs or without a yes button', ()
   assert.equal(pickAgeYes('Get 10% off your first order', ['Yes, sign me up', 'No thanks']), -1)
   assert.equal(pickAgeYes('Are you over 18?', ['No', 'Leave']), -1)
   assert.equal(pickAgeYes('', []), -1)
+})
+
+test('a shipping-rates request that only mentions the submit mutation is not aborted', () => {
+  const body = JSON.stringify({ operationName: 'Proposal', query: 'query Proposal { session { negotiate { result { ... on NegotiationResultAvailable { checkpointData submitForCompletionHint } } } } }' })
+  assert.equal(isOrderOrPaymentRequest({ url: `${shop}/checkouts/unstable/graphql?operationName=Proposal`, method: 'POST', postData: body }), false)
+})
+
+test('common age-gate buttons confirm', () => {
+  for (const t of ["I'm over 18", "I'm 21+", "Yes, I'm of legal drinking age", 'Yes, I am over 21 years old']) assert.match(t, AGE_YES, t)
+})
+
+test('every request the guard blocks is inside the URL patterns Chrome pauses', () => {
+  assert.ok(GUARD_URL_PATTERNS.length > 0)
+  for (const u of [`${shop}/checkouts/unstable/graphql?operationName=SubmitForCompletion`, 'https://deposit.us.shopifycs.com/sessions', 'https://checkout.pci.shopifyinc.com/sessions', `${shop}/checkouts/abc?previous_step=payment_method`, `${shop}/checkouts/abc/processing`, `${shop}/api/unstable/graphql.json`])
+    assert.equal(matchesGuardPattern(u), true, u)
+})
+
+test('ordinary page requests are never paused', () => {
+  for (const u of ['https://cdn.shopify.com/s/files/1/x.png', `${shop}/cart.js`, 'https://fonts.gstatic.com/s/a.woff2', `${shop}/products/x.js`])
+    assert.equal(matchesGuardPattern(u), false, u)
 })

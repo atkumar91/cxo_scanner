@@ -32,7 +32,10 @@ export function isOrderOrPaymentRequest(r: { url: string; method: string; postDa
   if ((r.method || '').toUpperCase() !== 'POST') return false
   let u: URL
   try { u = new URL(r.url) } catch { return false }
-  if (/submitforcompletion|completecheckout/i.test(`${u.search} ${r.postData || ''}`)) return true
+  // the operation itself, never a mention: the shipping-rates query may name the submit mutation in a field
+  const body = r.postData || ''
+  if (/[?&]operationName=(SubmitForCompletion|CompleteCheckout)\b/i.test(u.search)) return true
+  if (/"operationName"\s*:\s*"(SubmitForCompletion|CompleteCheckout)"/i.test(body) || /\bmutation\s+(SubmitForCompletion|CompleteCheckout)\b/i.test(body)) return true
   // the card vault: card numbers travel here, never anything the screenshots need
   if (/(^|\.)deposit\.[a-z0-9.-]*shopifycs\.com$|^checkout\.pci\.shopifyinc\.com$/i.test(u.hostname)) return true
   // classic checkout: the payment step and the processing page come after "Pay now"
@@ -40,11 +43,20 @@ export function isOrderOrPaymentRequest(r: { url: string; method: string; postDa
   return false
 }
 
+/** URLs Chrome pauses for the guard on pages without our own interception (Browserbase checkout): only these
+ *  wait for isOrderOrPaymentRequest, every other request runs untouched. Chrome's wildcards: `*` any text. */
+export const GUARD_URL_PATTERNS = ['*graphql*', '*shopifycs.com/*', '*pci.shopifyinc.com/*', '*/checkouts/*'] as const
+
+/** Does a URL fall inside GUARD_URL_PATTERNS (as Chrome matches them)? */
+export function matchesGuardPattern(url: string): boolean {
+  return GUARD_URL_PATTERNS.some((p) => new RegExp(`^${p.split('*').map((x) => x.replace(/[.+?^${}()|[\]\\/]/g, '\\$&')).join('.*')}$`, 'i').test(url))
+}
+
 /** A dialog asking the visitor's age (alcohol, CBD, vape stores). */
 export const AGE_QUESTION = /(are you|êtes-vous|bist du|ben je) (over |at least )?(18|19|21)|of legal (drinking )?age|age verification|majeur|volljährig|meerderjarig/i
 
 /** Its confirming button: short, and never a newsletter or email button. */
-export const AGE_YES = /^(?![\s\S]*(e-?mail|newsletter|subscribe|sign))(yes|oui|ja|enter|i am (over )?(18|19|21)|confirm)\b[\s\S]{0,20}$/i
+export const AGE_YES = /^(?![\s\S]*(e-?mail|newsletter|subscribe|sign))(yes|oui|ja|enter|i('| a)m (over |at least )?(18|19|21)\+?|confirm)(?=\W|$)[\s\S]{0,40}$/i
 
 /** Which button confirms an age gate: the index of the first AGE_YES button of a dialog that asks the
  *  visitor's age, or -1 (not an age question, or no yes button). Product pages only, never checkout. */
