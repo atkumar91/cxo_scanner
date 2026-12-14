@@ -3,6 +3,20 @@
 What changed, why, and how to undo it. Newest first. Rules, accuracy and lessons per checkpoint are in
 `knowledge/checkpoints/` (nightly snapshot); this file is for decisions about the engine and the offer.
 
+## 14 Dec 2026: label faster and better (branch `feat/label-faster`, not merged)
+
+ClickUp subtask 5. The referee model (Step 3, point 3) is Louis's, per his comment, and not in this branch.
+Specs: `docs/superpowers/specs/2026-12-14-label-*.md`.
+
+- **Unsure, with a reason:** "Can't tell" is now **Unsure** (key U, S still works; stored the same, still left out
+  of accuracy) and needs one line why; `/scan/lab/unsure` lists them for Louis.
+- **Zoom:** desktop and mobile screenshots open on the part "Seen in" names (first screen / header / menu / buy box
+  / pop-up → the top; footer → the footer); the rest is one click away.
+- **Calibration:** `/scan/lab/<scan>?as=<name>` lets a second person label blind into their own set (never Louis's,
+  never counted); `/scan/lab/calibration?as=<name>` shows agreement and disagreements; calibrated at 90% over 3 stores.
+- **Queue:** Measured checkpoints first; the median time per label this week vs before.
+- **Undo:** revert the branch; the new storage folders (`calib/`, `timing/`) are harmless.
+
 ## 8 Dec 2026: launch on LinkedIn
 
 ### Paid report hidden from the public
