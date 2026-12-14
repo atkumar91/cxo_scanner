@@ -1,0 +1,140 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>This looks wrong flow</title><style>
+:root{--bg:#f6f5f1;--surface:#ffffff;--text:#1d1d1b;--muted:#6b6a64;--border:#e3e1d9;--accent:#3c5bd6;--ok:#1f7a4d;--okbg:#e6f4ec;--warn:#8a5a00;--warnbg:#fbf0d9;--todo:#6b6a64;--todobg:#efeee9;--node:#ffffff;--line:#8a8880}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#141413;--surface:#1e1e1c;--text:#ecebe6;--muted:#a3a29b;--border:#33322e;--accent:#8ea2ff;--ok:#7fd3a5;--okbg:#17301f;--warn:#f0c46a;--warnbg:#33290f;--todo:#a3a29b;--todobg:#2a2a27;--node:#262624;--line:#77766f}}
+:root[data-theme="dark"]{--bg:#141413;--surface:#1e1e1c;--text:#ecebe6;--muted:#a3a29b;--border:#33322e;--accent:#8ea2ff;--ok:#7fd3a5;--okbg:#17301f;--warn:#f0c46a;--warnbg:#33290f;--todo:#a3a29b;--todobg:#2a2a27;--node:#262624;--line:#77766f}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--text)}
+body{font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif;padding:32px 16px 64px}
+main{max-width:1120px;margin:0 auto;display:flex;flex-direction:column;gap:28px}
+header h1{font-size:30px;letter-spacing:-.02em;margin:0 0 6px}
+.meta{color:var(--muted);font-size:13px}.meta a{color:var(--accent)}
+.lede{max-width:780px;margin:10px 0 0}
+section>h2{font-size:20px;margin:0 0 4px;letter-spacing:-.01em}
+section>p.sub{color:var(--muted);margin:0 0 14px;font-size:14px}
+.panel{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:18px;overflow-x:auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:14px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.card h3{margin:0;font-size:16px;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.num{font:600 12px ui-monospace,Menlo,monospace;color:var(--muted)}
+.chip{font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;white-space:nowrap}
+.ok{background:var(--okbg);color:var(--ok)}.warn{background:var(--warnbg);color:var(--warn)}.todo{background:var(--todobg);color:var(--todo)}
+.card p{margin:0;font-size:14px}.files{font:12px ui-monospace,Menlo,monospace;color:var(--muted);word-break:break-word}
+.mini{overflow-x:auto;border-top:1px dashed var(--border);padding-top:8px}
+ul.plain{margin:0;padding-left:18px}ul.plain li{margin:4px 0}
+.legend{display:flex;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--muted);align-items:center}
+.mermaid{display:flex;justify-content:center}
+.mermaid svg{max-width:100%;height:auto}
+.mini .mermaid svg{max-height:230px;width:auto}
+.panel .mermaid svg{min-width:0}
+footer{color:var(--muted);font-size:12px}
+</style></head><body><main>
+<header><h1>&quot;This looks wrong&quot; flags</h1>
+<div class="meta">Branch <code>feat/looks-wrong-flags</code> · ClickUp <a href="https://app.clickup.com/t/123yxub0t73">6 | &quot;This looks wrong&quot; button</a> · 14 Dec 2026 · Handoff: <code>docs/superpowers/handoffs/2026-12-14-looks-wrong-flags-handoff.md</code></div>
+<p class="lede">A store owner flags a finding; the flag lands in the lab next to the screenshots the AI judged; Louis decides; the decision becomes a lab label the accuracy table counts. Built, reviewed twice (code + security) and pushed; the live end-to-end check is pending.</p></header>
+<section><h2>How it flows</h2><p class="sub">From the customer's tap to the accuracy table.</p>
+<div class="legend"><span class="chip ok">built and tested</span><span class="chip warn">built, not run live yet</span><span>blue outline: outside service · grey: stored data</span></div>
+<div class="panel" style="margin-top:10px"><pre class="mermaid">flowchart TB
+  subgraph C1 [1 · The store owner flags]
+    direction LR
+    R[Results page&lt;br/&gt;This looks wrong]:::ok
+    RP[Report&lt;br/&gt;This looks wrong&lt;br/&gt;+ team email]:::ok
+  end
+  subgraph C2 [2 · The server checks and saves]
+    direction LR
+    V{{recordFlagWith&lt;br/&gt;job finished? newest page scan?&lt;br/&gt;lab copy made for this job?}}:::ok --&gt; F[(flags/labId__checkpoint&lt;br/&gt;answer, reason, link from&lt;br/&gt;the server&#x27;s lab copy)]:::store
+  end
+  subgraph C3 [3 · Louis decides in the lab]
+    direction LR
+    FP[Flags page&lt;br/&gt;grouped · undecided first]:::ok --&gt; D{AI right / AI wrong}
+    D --&gt;|applyDecision| L[(lab label&lt;br/&gt;review mode)]:::store
+  end
+  subgraph C4 [4 · It counts]
+    direction LR
+    S[Accuracy table]
+    C30[Flags 30d column]:::ok
+  end
+  R --&gt;|POST /api/flags| V
+  RP --&gt;|/api/report/feedback| V
+  BG[Background scans from /start&lt;br/&gt;now saved to the lab]:::warn -.-&gt; V
+  F --&gt; FP
+  L --&gt; S
+  F --&gt; C30
+
+classDef ok fill:transparent,stroke:#2e9a62,stroke-width:2px;
+classDef warn fill:transparent,stroke:#c98a12,stroke-width:2px,stroke-dasharray:5 3;
+classDef ext fill:transparent,stroke:#7d8cd6,stroke-width:1.5px;
+classDef store fill:transparent,stroke:#8a8880,stroke-width:1.5px;
+</pre></div></section>
+<section><h2>Each task</h2><p class="sub">Seven tasks from the plan, plus the review and security fixes.</p><div class="grid"><article class="card"><h3><span class="num">1</span>Pure flag rules <span class="chip ok">tested</span></h3>
+<p>Lab id, flag record, merge, report page lookup, decision label, 30-day counts, grouping.</p><p class="files">lib/lab/flagRules.ts</p>
+<div class="mini"><pre class="mermaid">flowchart LR
+ j[job] --&gt; id[labIdFor]:::ok --&gt; f[flagFromRow]:::ok
+classDef ok fill:transparent,stroke:#2e9a62,stroke-width:2px;
+classDef warn fill:transparent,stroke:#c98a12,stroke-width:2px,stroke-dasharray:5 3;
+classDef ext fill:transparent,stroke:#7d8cd6,stroke-width:1.5px;
+classDef store fill:transparent,stroke:#8a8880,stroke-width:1.5px;
+</pre></div></article><article class="card"><h3><span class="num">2</span>Save and accept flags <span class="chip ok">tested</span></h3>
+<p>Public POST /api/flags and the report's feedback both record a flag; answers always from the server's lab copy.</p><p class="files">lib/lab/flags.ts · app/api/flags/route.ts · app/api/report/feedback/route.ts</p>
+<div class="mini"><pre class="mermaid">flowchart LR
+ p[POST /api/flags] --&gt; r{{recordFlagWith}}:::ok --&gt; s[(flags/)]:::store
+classDef ok fill:transparent,stroke:#2e9a62,stroke-width:2px;
+classDef warn fill:transparent,stroke:#c98a12,stroke-width:2px,stroke-dasharray:5 3;
+classDef ext fill:transparent,stroke:#7d8cd6,stroke-width:1.5px;
+classDef store fill:transparent,stroke:#8a8880,stroke-width:1.5px;
+</pre></div></article><article class="card"><h3><span class="num">3</span>The link <span class="chip warn">Built, not run live</span></h3>
+<p>On every shown row of the results page and the report. Not seen live yet.</p><p class="files">app/components/FlagLink.tsx · app/results/page.tsx · app/report/page.tsx</p>
+<div class="mini"><pre class="mermaid">flowchart LR
+ row[finding] --&gt; l[This looks wrong]:::warn --&gt; c[optional comment]
+classDef ok fill:transparent,stroke:#2e9a62,stroke-width:2px;
+classDef warn fill:transparent,stroke:#c98a12,stroke-width:2px,stroke-dasharray:5 3;
+classDef ext fill:transparent,stroke:#7d8cd6,stroke-width:1.5px;
+classDef store fill:transparent,stroke:#8a8880,stroke-width:1.5px;
+</pre></div></article><article class="card"><h3><span class="num">4</span>Lab Flags page <span class="chip ok">read-only checked</span></h3>
+<p>Grouped by checkpoint, undecided first, screenshots on demand.</p><p class="files">app/lab/flags/page.tsx · app/api/lab/flags/*</p>
+<div class="mini"><pre class="mermaid">flowchart LR
+ s[(flags/)]:::store --&gt; g[groupFlags]:::ok --&gt; p[page]
+classDef ok fill:transparent,stroke:#2e9a62,stroke-width:2px;
+classDef warn fill:transparent,stroke:#c98a12,stroke-width:2px,stroke-dasharray:5 3;
+classDef ext fill:transparent,stroke:#7d8cd6,stroke-width:1.5px;
+classDef store fill:transparent,stroke:#8a8880,stroke-width:1.5px;
+</pre></div></article><article class="card"><h3><span class="num">5</span>Decide a flag <span class="chip ok">tested</span></h3>
+<p>AI right / wrong saves a lab label; undo restores the earlier one; one decision at a time.</p><p class="files">app/api/lab/flags/decide/route.ts · applyDecision</p>
+<div class="mini"><pre class="mermaid">flowchart LR
+ d{AI right / wrong} --&gt; a[applyDecision]:::ok --&gt; l[(label)]:::store
+classDef ok fill:transparent,stroke:#2e9a62,stroke-width:2px;
+classDef warn fill:transparent,stroke:#c98a12,stroke-width:2px,stroke-dasharray:5 3;
+classDef ext fill:transparent,stroke:#7d8cd6,stroke-width:1.5px;
+classDef store fill:transparent,stroke:#8a8880,stroke-width:1.5px;
+</pre></div></article><article class="card"><h3><span class="num">6</span>Flags 30d column <span class="chip ok">read-only checked</span></h3>
+<p>"n flags (m new)" per checkpoint on the lab list, with a link to its flags.</p><p class="files">app/api/lab/scans/route.ts · app/lab/page.tsx</p>
+<div class="mini"><pre class="mermaid">flowchart LR
+ s[(flags/)]:::store --&gt; c[flagCounts]:::ok --&gt; col[column]
+classDef ok fill:transparent,stroke:#2e9a62,stroke-width:2px;
+classDef warn fill:transparent,stroke:#c98a12,stroke-width:2px,stroke-dasharray:5 3;
+classDef ext fill:transparent,stroke:#7d8cd6,stroke-width:1.5px;
+classDef store fill:transparent,stroke:#8a8880,stroke-width:1.5px;
+</pre></div></article><article class="card"><h3><span class="num">7</span>Review + security fixes <span class="chip ok">26 tests</span></h3>
+<p>Background scans in the lab, newest page scan, stale job id, paging; server-side answers, http(s) links, no customer text in notes, scanRef binding.</p><p class="files">see handoff §10 and §13</p>
+<div class="mini"><pre class="mermaid">flowchart LR
+ r[review] --&gt; f[fixes]:::ok
+ s[security review] --&gt; f
+classDef ok fill:transparent,stroke:#2e9a62,stroke-width:2px;
+classDef warn fill:transparent,stroke:#c98a12,stroke-width:2px,stroke-dasharray:5 3;
+classDef ext fill:transparent,stroke:#7d8cd6,stroke-width:1.5px;
+classDef store fill:transparent,stroke:#8a8880,stroke-width:1.5px;
+</pre></div></article></div></section>
+<section><h2>Still to do</h2><div class="panel"><ul class="plain"><li>End-to-end check on the preview (one free scan + a flag + a decision): costs a scan and writes to live data, needs your OK and the preview's own LAB_KEY.</li><li>Pull request; Louis merges.</li><li>Deferred minors: see handoff §10.</li></ul></div></section>
+<footer>Diagrams are drawn by Mermaid 10.9.1 from text in this file (needs the network once to load it). Source of truth: the specs, plan and handoff named above.</footer>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js" integrity="sha384-WmdflGW9aGfoBdHc4rRyWzYuAjEmDwMdGdiPNacbwfGKxBW/SO6guzuQ76qjnSlr" crossorigin="anonymous"></script>
+<script>
+(function(){
+  var dark = document.documentElement.dataset.theme === 'dark' || (document.documentElement.dataset.theme !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  var css = getComputedStyle(document.documentElement);
+  var v = function(n){return css.getPropertyValue(n).trim()};
+  mermaid.initialize({startOnLoad:true, securityLevel:'strict', theme:'base', flowchart:{curve:'basis', htmlLabels:true, padding:12},
+    themeVariables:{darkMode:dark, fontFamily:'-apple-system,BlinkMacSystemFont,Segoe UI,Inter,sans-serif', fontSize:'14px',
+      primaryColor:v('--node'), primaryTextColor:v('--text'), primaryBorderColor:v('--line'), lineColor:v('--line'),
+      secondaryColor:v('--okbg'), tertiaryColor:v('--bg'), clusterBkg:v('--bg'), clusterBorder:v('--border'), edgeLabelBackground:v('--surface')}});
+})();
+</script></body></html>

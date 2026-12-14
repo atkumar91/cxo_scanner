@@ -6,6 +6,9 @@ preview (always the branch's latest build): https://cxo-scanner-git-feat-looks-w
 
 Read this, then the plan. Everything below is also in git except the local progress ledger (§9).
 
+
+**Visual overview:** `docs/superpowers/diagrams/2026-12-14-looks-wrong-flags.html` (open it in a browser: the whole flow and one diagram per task, drawn with Mermaid).
+
 ## 0. Quick start for the next session
 
 1. `git fetch && git switch feat/looks-wrong-flags && npm ci && npm test && npx tsc --noEmit` (26 tests, clean).
