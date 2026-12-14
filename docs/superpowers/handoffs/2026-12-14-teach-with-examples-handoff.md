@@ -5,6 +5,9 @@ preview, always the branch's latest build: https://cxo-scanner-git-feat-teach-wi
 · ClickUp: [7 | Teach the AI with past corrections](https://app.clickup.com/t/123yxub0t74), child of
 [SCANNER | Start here](https://app.clickup.com/t/123yxub0t6y).
 
+
+**Visual overview:** `docs/superpowers/diagrams/2026-12-14-teach-with-examples.html` (open it in a browser: the whole flow and one diagram per task, drawn with Mermaid).
+
 ## 0. Quick start for the next session
 
 1. `git fetch && git switch feat/teach-with-examples && npm ci && npm test && npx tsc --noEmit` (14 tests, clean).
