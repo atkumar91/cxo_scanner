@@ -52,3 +52,6 @@ stored on the set; the set turns on only if the checkpoint was under 90% and the
 | Spending | Always shows the call count and estimate first; runs only on an explicit confirm |
 | Own-crop leakage | A scan never sees an example cropped from itself |
 | Unmeasured sets | Cannot be turned on |
+| Not measurable (after final review) | Checkpoints with a double check (`DOUBLE_CHECK`) or measured in code (`MEASURED`) |
+| Same store (after final review) | Measure and lab re-judge never show a crop from the same store |
+| Time budget (after final review) | No new scans after 240 s; what was measured is saved |
