@@ -1,0 +1,54 @@
+// The scanner never places an order and never types payment details, email, phone or a name.
+// These rules make that checkable: which fields may be typed into, which requests are aborted, and the
+// patterns used to get past age gates and minimum-quantity apps. Pure: no imports, never throws, so
+// node --test loads it directly (tests/checkoutSafety.test.mjs).
+
+type Field = { name?: string | null; type?: string | null; autocomplete?: string | null; tag?: string | null }
+
+/** The only checkout fields the scanner may fill, by Shopify's `name` attribute. */
+export const CHECKOUT_FIELDS = ['countryCode', 'zone', 'address1', 'postalCode', 'city'] as const
+
+// whatever its name says, a field that announces contact, name or card data is never typed into
+const PERSONAL_AUTOCOMPLETE = /email|tel|name|cc-|card/i
+const PERSONAL_TYPE = /email|tel|password/i
+
+/** May the scanner type into (or select in) this checkout field? */
+export function isSafeCheckoutField(f: Field): boolean {
+  if (!(CHECKOUT_FIELDS as readonly string[]).includes(f.name || '')) return false
+  return !PERSONAL_TYPE.test(f.type || '') && !PERSONAL_AUTOCOMPLETE.test(f.autocomplete || '')
+}
+
+/** May the scanner type "Test" into this product-page field (engraving, gift message)? Never in checkout. */
+export function isSafeProductField(f: Field): boolean {
+  const tag = (f.tag || '').toLowerCase()
+  const type = (f.type || 'text').toLowerCase()
+  if (!(tag === 'textarea' || (tag === 'input' && type === 'text'))) return false
+  if (/e-?mail|phone|\btel\b|contact|card/i.test(f.name || '')) return false
+  return !PERSONAL_AUTOCOMPLETE.test(f.autocomplete || '')
+}
+
+/** Is this request one that completes an order or sends card data? Then it is aborted. */
+export function isOrderOrPaymentRequest(r: { url: string; method: string; postData?: string | null }): boolean {
+  if ((r.method || '').toUpperCase() !== 'POST') return false
+  let u: URL
+  try { u = new URL(r.url) } catch { return false }
+  if (/submitforcompletion|completecheckout/i.test(`${u.search} ${r.postData || ''}`)) return true
+  // the card vault: card numbers travel here, never anything the screenshots need
+  if (/(^|\.)deposit\.[a-z0-9.-]*shopifycs\.com$|^checkout\.pci\.shopifyinc\.com$/i.test(u.hostname)) return true
+  // classic checkout: the payment step and the processing page come after "Pay now"
+  if (/\/checkouts\//.test(u.pathname) && (/(^|[?&])(previous_)?step=payment_method/.test(u.search) || /\/processing\/?$/.test(u.pathname))) return true
+  return false
+}
+
+/** A dialog asking the visitor's age (alcohol, CBD, vape stores). */
+export const AGE_QUESTION = /(are you|êtes-vous|bist du|ben je) (over |at least )?(18|19|21)|of legal (drinking )?age|age verification|majeur|volljährig|meerderjarig/i
+
+/** Its confirming button: short, and never a newsletter or email button. */
+export const AGE_YES = /^(?![\s\S]*(e-?mail|newsletter|subscribe|sign))(yes|oui|ja|enter|i am (over )?(18|19|21)|confirm)\b[\s\S]{0,20}$/i
+
+/** The quantity a minimum-quantity app asks for, from Shopify's refusal; only 2 to 10, else null. */
+export function minQuantity(description: string | null | undefined): number | null {
+  const m = (description || '').match(/(minimum|at least|min\.?\s*(qty|quantity))\D{0,20}(\d{1,3})/i)
+  const n = m ? Number(m[3]) : NaN
+  return n >= 2 && n <= 10 ? n : null
+}
