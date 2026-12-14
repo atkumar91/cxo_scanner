@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { CHECKOUT_FIELDS, isSafeCheckoutField, isSafeProductField, isOrderOrPaymentRequest, AGE_QUESTION, AGE_YES, minQuantity } from '../lib/scanV2/checkoutSafety.ts'
+import { CHECKOUT_FIELDS, isSafeCheckoutField, isSafeProductField, isOrderOrPaymentRequest, AGE_QUESTION, AGE_YES, minQuantity, pickAgeYes } from '../lib/scanV2/checkoutSafety.ts'
 
 test('only the five address fields may be filled in checkout', () => {
   assert.deepEqual([...CHECKOUT_FIELDS], ['countryCode', 'zone', 'address1', 'postalCode', 'city'])
@@ -58,4 +58,15 @@ test('minimum quantity is read from the refusal, 2 to 10 only', () => {
   assert.equal(minQuantity('minimum 50'), null)
   assert.equal(minQuantity('sold out'), null)
   assert.equal(minQuantity(undefined), null)
+})
+
+test('age gate: the yes button of an age question is picked', () => {
+  assert.equal(pickAgeYes('Are you over 18? You must be of legal age to enter.', ['No', 'Yes, I am 18+']), 1)
+  assert.equal(pickAgeYes('Êtes-vous majeur ?', ['Non', 'Oui']), 1)
+})
+
+test('age gate: nothing is clicked on other dialogs or without a yes button', () => {
+  assert.equal(pickAgeYes('Get 10% off your first order', ['Yes, sign me up', 'No thanks']), -1)
+  assert.equal(pickAgeYes('Are you over 18?', ['No', 'Leave']), -1)
+  assert.equal(pickAgeYes('', []), -1)
 })

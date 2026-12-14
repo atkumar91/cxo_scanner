@@ -46,6 +46,13 @@ export const AGE_QUESTION = /(are you|êtes-vous|bist du|ben je) (over |at least
 /** Its confirming button: short, and never a newsletter or email button. */
 export const AGE_YES = /^(?![\s\S]*(e-?mail|newsletter|subscribe|sign))(yes|oui|ja|enter|i am (over )?(18|19|21)|confirm)\b[\s\S]{0,20}$/i
 
+/** Which button confirms an age gate: the index of the first AGE_YES button of a dialog that asks the
+ *  visitor's age, or -1 (not an age question, or no yes button). Product pages only, never checkout. */
+export function pickAgeYes(dialogText: string, buttons: string[]): number {
+  if (!AGE_QUESTION.test(dialogText || '')) return -1
+  return buttons.findIndex((b) => AGE_YES.test((b || '').trim()))
+}
+
 /** The quantity a minimum-quantity app asks for, from Shopify's refusal; only 2 to 10, else null. */
 export function minQuantity(description: string | null | undefined): number | null {
   const m = (description || '').match(/(minimum|at least|min\.?\s*(qty|quantity))\D{0,20}(\d{1,3})/i)

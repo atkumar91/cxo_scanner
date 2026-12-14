@@ -11,7 +11,7 @@ import os from 'os'
 import path from 'path'
 import { launchPuppeteerBrowser, type LaunchedBrowser } from '@/lib/puppeteer/launchPuppeteer'
 import { detectPageTypeFromUrl, type UrlPageType } from '@/lib/conversionCheckpoints/pageType'
-import { isOrderOrPaymentRequest, isSafeCheckoutField } from './checkoutSafety'
+import { isOrderOrPaymentRequest, isSafeCheckoutField, pickAgeYes } from './checkoutSafety'
 
 /** Pages whose request listener already aborts order and payment requests (one listener per page:
  *  with interception on, a second listener answering the same request throws). */
@@ -623,19 +623,8 @@ async function pageSpeed(url: string) {
 }
 
 /** Accept cookie banners (multilingual), close popups, unroll inner scroll wrappers. */
-export async function cleanPage(page: Page, opts: { unroll?: boolean } = {}) {
-  const unroll = opts.unroll !== false
-  await page
-    .evaluate(() => {
-      const accept = /^(accept( all)?( cookies)?|allow( all)?|agree|i agree|ok|got it|alles accepteren|accepteren|akkoord|accepter( tout)?|tout accepter|j'accepte|aceptar( todo)?|alle akzeptieren|akzeptieren|accetta( tutti)?)$/i
-      for (const b of Array.from(document.querySelectorAll('button, a[role="button"], [id*="accept" i]'))) {
-        const t = ((b as HTMLElement).innerText || '').trim()
-        if (t && t.length < 40 && accept.test(t)) {
-          try { (b as HTMLElement).click() } catch {}
-        }
-      }
-    })
-    .catch(() => {})
+/** Cookie banners only: hidden, never clicked. Used by cleanPage, and alone in checkout (no clicks there). */
+async function hideCookieBanners(page: Page) {
   // consent bars with no recognised app or button (drsquatch.com: 'Our website uses tracking technologies'):
   // a fixed box about cookies or privacy, never the page itself
   await page
@@ -651,15 +640,31 @@ export async function cleanPage(page: Page, opts: { unroll?: boolean } = {}) {
       }
     })
     .catch(() => {})
+  await page
+    .addStyleTag({ content: '#onetrust-consent-sdk,#didomi-host,#usercentrics-root,#CybotCookiebotDialog,[id*="cookie-banner" i],[class*="cookie-banner" i],[class*="shopify-pc__banner" i],[data-cxo-consent]{display:none!important}' })
+    .catch(() => {})
+}
+
+export async function cleanPage(page: Page, opts: { unroll?: boolean } = {}) {
+  const unroll = opts.unroll !== false
+  await page
+    .evaluate(() => {
+      const accept = /^(accept( all)?( cookies)?|allow( all)?|agree|i agree|ok|got it|alles accepteren|accepteren|akkoord|accepter( tout)?|tout accepter|j'accepte|aceptar( todo)?|alle akzeptieren|akzeptieren|accetta( tutti)?)$/i
+      for (const b of Array.from(document.querySelectorAll('button, a[role="button"], [id*="accept" i]'))) {
+        const t = ((b as HTMLElement).innerText || '').trim()
+        if (t && t.length < 40 && accept.test(t)) {
+          try { (b as HTMLElement).click() } catch {}
+        }
+      }
+    })
+    .catch(() => {})
+  await hideCookieBanners(page)
   await page.keyboard.press('Escape').catch(() => {})
   // two tags: pop-ups (lifted before opening a cart drawer or a mobile menu, which are modal panels
   // too) and cookie banners (always hidden)
   await page
     .addStyleTag({ content: 'body [aria-modal="true"],body dialog[open],body div[class*="klaviyo" i],body div[id*="klaviyo" i],body [class*="popup-overlay" i],body [class*="modal-backdrop" i]{display:none!important}' })
     .then((h) => h.evaluate((el) => el.setAttribute('id', 'cxo-clean')))
-    .catch(() => {})
-  await page
-    .addStyleTag({ content: '#onetrust-consent-sdk,#didomi-host,#usercentrics-root,#CybotCookiebotDialog,[id*="cookie-banner" i],[class*="cookie-banner" i],[class*="shopify-pc__banner" i],[data-cxo-consent]{display:none!important}' })
     .catch(() => {})
   await page
     .evaluate((doUnroll: boolean) => {
@@ -1407,6 +1412,7 @@ async function liftPopupHiding(page: Page) {
  * (pointer-events: none, hidden) are never touched.
  */
 async function clearOverlays(page: Page) {
+  await confirmAge(page)
   await page
     .evaluate(() => {
       const vw = window.innerWidth
@@ -1429,6 +1435,35 @@ async function clearOverlays(page: Page) {
       }
     })
     .catch(() => {})
+}
+
+/**
+ * An age gate (alcohol, CBD, vape): click its "yes" once, so the store sets its cookie and lets the add to
+ * cart through. Gates cleanPage already hid still count: a DOM click needs no visible element. Never types a
+ * date of birth. Product pages only (owner decision 2026-12-14); checkoutStep never calls this.
+ */
+async function confirmAge(page: Page) {
+  const dialogs = await page
+    .evaluate(() =>
+      Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"], dialog, [aria-modal="true"], [data-cxo-hidden], [class*="age-gate" i], [class*="agegate" i], [class*="age-verif" i], [id*="age-gate" i], [id*="agegate" i], [id*="age-verif" i]'))
+        .slice(0, 20)
+        .map((d) => ({ text: (d.innerText || d.textContent || '').replace(/\s+/g, ' ').slice(0, 400), buttons: Array.from(d.querySelectorAll<HTMLElement>('button, a, [role="button"], input[type="submit"]')).slice(0, 12).map((b) => (b.innerText || (b as HTMLInputElement).value || '').trim().slice(0, 60)) })),
+    )
+    .catch(() => [] as { text: string; buttons: string[] }[])
+  for (let i = 0; i < dialogs.length; i++) {
+    const k = pickAgeYes(dialogs[i].text, dialogs[i].buttons)
+    if (k < 0) continue
+    await page
+      .evaluate((di: number, bi: number) => {
+        const d = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"], dialog, [aria-modal="true"], [data-cxo-hidden], [class*="age-gate" i], [class*="agegate" i], [class*="age-verif" i], [id*="age-gate" i], [id*="agegate" i], [id*="age-verif" i]'))[di]
+        const b = d && Array.from(d.querySelectorAll<HTMLElement>('button, a, [role="button"], input[type="submit"]'))[bi]
+        b?.click()
+      }, i, k)
+      .catch(() => {})
+    await new Promise((r) => setTimeout(r, 800))
+    if (process.env.SCANV2_DEBUG) console.log('[age gate] confirmed:', dialogs[i].buttons[k])
+    return
+  }
 }
 
 /**
@@ -2679,6 +2714,8 @@ async function checkoutStep(page: Page, device: 'desktop' | 'mobile', width: num
     .waitForSelector('input[type="email"], input[autocomplete="email"], input[name*="email" i], input[autocomplete="tel"], input[name="address1"], input[autocomplete="shipping address-line1"]', { timeout: 20000 })
     .catch(() => {})
   await page.waitForNetworkIdle({ idleTime: 800, timeout: 6000 }).catch(() => {})
+  // Browserbase's IPs are often in the EU, where banners cover the express buttons: hidden, never clicked
+  await hideCookieBanners(page)
   await new Promise((r) => setTimeout(r, 800))
   const state = await page
     .evaluate(() => {
