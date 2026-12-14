@@ -191,6 +191,19 @@ Local environment (`.env.local`, git-ignored) and its history:
 
 ## 13. Security notes
 
+**Fixed on this branch after the automated security review of the push (`6247ed3`):**
+- Flags now take answer, reason, title and page URL from the **lab scan the server saved** (`getLabScan` in
+  `recordFlagWith`), never from the job: a job's results and URL can be posted by the browser
+  (`/api/scan/job/:id/done`). No lab scan, or the checkpoint not in it → 404, nothing written.
+- Stored XSS: only http(s) links are stored (`safeHttpUrl`) and rendered on the Flags page (a `javascript:` URL
+  would have run in Louis's lab session, where the lab key is in the address).
+- The customer's comment is no longer copied into the lab's decision notes (they feed the AI rule rewrites:
+  untrusted text there was a prompt-injection path). The default note is `customer flag`.
+- `POST /scan/api/scan/job` refuses `scanId`s starting with `report_` (paid-report jobs are server-made; their
+  ids decide where flags land). Tests: 24 pass.
+- Still possible by design: anyone who knows a scan's id can flag it (comment only; answers stay the server's).
+
+
 - **Cron routes trust a header anyone can send** (`x-vercel-cron: 1`): `app/api/followups/run/route.ts`
   (follow-up emails, stuck-scan sweep, paid-order watch, and it returns a detailed log) and
   `app/api/checkpoints/refresh/route.ts`. Pre-existing on `staging`, flagged by the automated security review

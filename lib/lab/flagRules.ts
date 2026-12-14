@@ -133,7 +133,19 @@ export type FlagDeps = {
   getFlag: (labId: string, checkpoint: string) => Promise<LabFlag | null>
   saveFlag: (f: LabFlag) => Promise<void>
   isTestEmail: (email: string | null | undefined) => boolean
+  /** the lab scan /api/scan saved: the server's own copy of the answers and the page URL */
+  getLabScan: (labId: string) => Promise<{ id: string; url: string; checkpoints: { id: string; title?: string }[]; answers: { id: string; answer: string; reason?: string }[] } | null>
   now: () => string
+}
+
+/** A link safe to render: http(s) only, else ''. Job URLs come from the browser, so never trust their scheme. */
+export function safeHttpUrl(u: string | null | undefined): string {
+  try {
+    const x = new URL(String(u || ''))
+    return x.protocol === 'http:' || x.protocol === 'https:' ? x.toString() : ''
+  } catch {
+    return ''
+  }
 }
 type Row = { ruleId: string; ruleTitle?: string; status?: string; passed?: boolean; reason?: string }
 const rowsOf = (j: FlagJob | null | undefined): Row[] => (j?.status === 'done' && Array.isArray(j.snapshot?.results) ? (j.snapshot!.results as Row[]) : [])
@@ -160,7 +172,13 @@ export async function recordFlagWith(deps: FlagDeps, input: { jobId: string; che
   if (!job || !row) return { status: 404, error: 'Checkpoint not in this scan' }
   const source = sourceOf(job, deps.isTestEmail(job.email))
   const labId = labIdFor(source, job.scan_id)
-  const next = flagFromRow(row, { labId, url: job.url, source, where: input.where, comment: input.comment || '', now: deps.now() })
+  // a job's results and URL can come from the browser (/api/scan/job/:id/done): the flag takes the answer,
+  // reason, title and URL from the lab scan the server saved instead, and needs it to exist
+  const scan = await deps.getLabScan(labId)
+  const saved = scan?.answers.find((a) => a.id === input.checkpoint)
+  if (!scan || !saved) return { status: 404, error: 'This scan is not in the lab' }
+  const title = scan.checkpoints.find((c) => c.id === input.checkpoint)?.title || row.ruleTitle
+  const next = flagFromRow({ ruleId: input.checkpoint, ruleTitle: title, status: saved.answer, reason: saved.reason }, { labId, url: safeHttpUrl(scan.url), source, where: input.where, comment: input.comment || '', now: deps.now() })
   await deps.saveFlag(mergeFlag(await deps.getFlag(labId, input.checkpoint), next))
   return { ok: true }
 }

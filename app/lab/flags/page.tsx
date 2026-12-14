@@ -77,7 +77,7 @@ function FlagRow({ f: initial, k, q }: { f: LabFlag; k: string; q: string }) {
   return (
     <div className="flex flex-col gap-1.5 px-4 py-3">
       <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-        <a href={f.url} target="_blank" rel="noreferrer" className="text-sm font-semibold underline">{host(f.url)}</a>
+        {/^https?:\/\//i.test(f.url) ? <a href={f.url} target="_blank" rel="noreferrer" className="text-sm font-semibold underline">{host(f.url)}</a> : <span className="text-sm font-semibold">{host(f.url) || '(no link)'}</span>}
         <span className="rounded-[var(--radius-pill)] bg-[var(--bg)] px-2 py-0.5 text-xs text-[var(--text-muted)]">{SOURCE[f.source] || f.source}</span>
         <span className="text-sm text-[var(--text-muted)]">{day(f.updatedAt)}</span>
         <span className="text-sm">AI said: <b>{WORD[f.answer] || f.answer}</b></span>

@@ -15,6 +15,8 @@ export async function POST(request: NextRequest) {
   const email = str(b.email, 200).toLowerCase()
   const url = str(b.url, 1000)
   if (!scanId || !url || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return NextResponse.json({ error: 'scanId, email and url are required' }, { status: 400 })
+  // paid-report jobs are created by the server only (lib/fullReport): their ids decide where lab flags land
+  if (/^report_/i.test(scanId)) return NextResponse.json({ error: 'scanId is not allowed' }, { status: 400 })
   const a = (b.answers || {}) as Record<string, unknown>
   try {
     const job = await createJob({

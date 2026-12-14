@@ -93,6 +93,11 @@ function fakes(jobs, existing = null) {
       getFlag: async () => existing,
       saveFlag: async (f) => { saved.push(f) },
       isTestEmail: (e) => /@cxo\.studio$/.test(e || ''),
+      // what /api/scan saved for the job (the server's copy): by default the job's own results
+      getLabScan: async (id) => {
+        const j = jobs.find((x) => x.snapshot && labIdFor(sourceOf(x, /@cxo\.studio$/.test(x.email || '')), x.scan_id) === id)
+        return j ? { id, url: j.url, checkpoints: j.snapshot.results.map((r) => ({ id: r.ruleId, title: r.ruleTitle })), answers: j.snapshot.results.map((r) => ({ id: r.ruleId, answer: r.status, reason: r.reason })) } : null
+      },
       now: () => '2026-12-14T10:00:00.000Z',
     },
   }
@@ -213,4 +218,39 @@ test('collectPages reads every page until a short one, up to the cap', async () 
   assert.equal(all.length, 23)
   assert.deepEqual(calls, [0, 10, 20])
   assert.equal((await collectPages(async (o, s) => items.slice(o, o + s), 10, 15)).length, 15)
+})
+
+import { safeHttpUrl } from '../lib/lab/flagRules.ts'
+
+const labScan = (over = {}) => ({ id: 'free-scan-1', url: 'https://s.com/products/a', checkpoints: [{ id: row.ruleId, title: 'Reviews (lab)' }], answers: [{ id: row.ruleId, answer: 'fail', reason: 'Server reason' }], ...over })
+function fakes2(jobs, scans) {
+  const f = fakes(jobs)
+  f.deps.getLabScan = async (id) => scans.find((s) => s.id === id) || null
+  return f
+}
+
+test('a flag takes answer, reason, title and url from the lab scan the server saved, not the job', async () => {
+  const forged = { ...freeJob, url: 'javascript:alert(1)', snapshot: { results: [{ ...row, status: 'pass', reason: 'forged' }] } }
+  const { deps, saved } = fakes2([forged], [labScan()])
+  assert.deepEqual(await recordFlagWith(deps, { jobId: 'j1', checkpoint: row.ruleId, where: 'results' }), { ok: true })
+  assert.equal(saved[0].answer, 'fail')
+  assert.equal(saved[0].reason, 'Server reason')
+  assert.equal(saved[0].title, 'Reviews (lab)')
+  assert.equal(saved[0].url, 'https://s.com/products/a')
+})
+
+test('no lab scan, or checkpoint not in it: 404, nothing written', async () => {
+  for (const scans of [[], [labScan({ answers: [] })]]) {
+    const { deps, saved } = fakes2([freeJob], scans)
+    assert.equal((await recordFlagWith(deps, { jobId: 'j1', checkpoint: row.ruleId, where: 'results' })).status, 404)
+    assert.equal(saved.length, 0)
+  }
+})
+
+test('only http(s) links are kept', () => {
+  assert.equal(safeHttpUrl('https://s.com/a'), 'https://s.com/a')
+  assert.equal(safeHttpUrl('http://s.com'), 'http://s.com/')
+  assert.equal(safeHttpUrl('javascript:alert(1)'), '')
+  assert.equal(safeHttpUrl('data:text/html,x'), '')
+  assert.equal(safeHttpUrl('not a url'), '')
 })

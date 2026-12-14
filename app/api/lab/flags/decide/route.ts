@@ -1,6 +1,7 @@
 // Lab: decide a "This looks wrong" flag. POST { labId, checkpoint, verdict: 'right' | 'wrong' | 'undo', label?, why? }.
 // The decision is a lab label on the flagged scan (counted by the accuracy table like any label), labelled in
-// "review" mode (Louis saw the AI's answer); the why goes to the scan's notes and the checkpoint's decisions.
+// "review" mode (Louis saw the AI's answer); Louis's why goes to the scan's notes and the checkpoint's decisions.
+// The customer's comment never does: those notes feed the rule rewrites, and customer text is untrusted.
 import { NextRequest, NextResponse } from 'next/server'
 import { applyDecision, type FlagLabel } from '@/lib/lab/flagRules'
 import { addDecision, getFlag, getLabels, getModes, getNotes, getTestScan, labAllowed, saveFlag, saveLabels, saveModes, saveNotes, type LabLabel } from '@/lib/lab/store'
@@ -26,7 +27,7 @@ export async function POST(req: NextRequest) {
       const why = r.flag.decision?.why
       if (why) await saveNotes(scan.id, { ...(await getNotes(scan.id)), [b.checkpoint]: why })
       const a = scan.answers.find((x) => x.id === b.checkpoint)
-      await addDecision(b.checkpoint, { scan: scan.id, url: scan.url, you: r.label, scanner: a?.answer || flag.answer, second: a?.second?.answer || '', winner: verdict === 'wrong' ? 'you' : 'scanner', answer: r.label, why: why || `customer flag${flag.comment ? `: ${flag.comment}` : ''}`, at: r.flag.decision!.at })
+      await addDecision(b.checkpoint, { scan: scan.id, url: scan.url, you: r.label, scanner: a?.answer || flag.answer, second: a?.second?.answer || '', winner: verdict === 'wrong' ? 'you' : 'scanner', answer: r.label, why: why || 'customer flag', at: r.flag.decision!.at })
     }
     await saveFlag(r.flag)
     return NextResponse.json({ ok: true, label: r.label, ...(r.replaced ? { replaced: r.replaced } : {}), flag: r.flag })
