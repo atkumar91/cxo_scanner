@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getJob } from '@/lib/scanJobs/store'
 import { saveJson } from '@/lib/fullReport/images'
 import { sendEmail } from '@/lib/email/send'
+import { recordFlag } from '@/lib/lab/flags'
 
 export const runtime = 'nodejs'
 
@@ -29,6 +30,11 @@ export async function POST(request: NextRequest) {
     tab: str(b.tab, 20), device: str(b.device, 10), userAgent: (request.headers.get('user-agent') || '').slice(0, 200),
   }
   await saveJson(`feedback/${item.at.slice(0, 10)}/${reportId}-${Date.now().toString(36)}.json`, item).catch((e) => console.error('[feedback] not stored', e))
+  // a wrong checkpoint is also a lab flag (with the page's screenshots); never blocks the team email
+  if (kind === 'wrong' && item.ruleId) {
+    const flagged = await recordFlag({ jobId: reportId, checkpoint: item.ruleId, comment: message, where: 'report' }).catch((e) => ({ status: 500, error: String(e) }))
+    if (!('ok' in flagged)) console.warn('[feedback] flag not saved', reportId, item.ruleId, flagged.error)
+  }
 
   const to = process.env.FEEDBACK_TO || process.env.EMAIL_REPLY_TO
   if (to) {

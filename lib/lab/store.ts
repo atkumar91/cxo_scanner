@@ -14,6 +14,7 @@ import { noStoreFetch } from '@/lib/supabaseFetch'
 import type { Evidence, Tile } from '@/lib/scanV2/capture'
 import type { V2Row } from '@/lib/scanV2'
 import type { ScanRule } from '@/lib/conversionCheckpoints/getCheckpointRules'
+import type { LabFlag } from '@/lib/lab/flagRules'
 
 /** Which part of the evidence each saved image is, so it can be rebuilt for a re-judge. */
 type ImageRole = 'desktop' | 'mobile' | 'tab' | 'gallery' | 'mobileMenu' | 'cartHeader' | 'emptyCart' | 'cartView' | 'cartPage' | 'mobileCartView' | 'mobileCartPage' | 'checkout' | 'mobileCheckout'
@@ -455,4 +456,26 @@ export async function getSuggestions(id: string): Promise<Record<string, LabSugg
 }
 export async function saveSuggestions(id: string, data: Record<string, LabSuggestion>) {
   await writeVersion(await bucket(), `suggestions/${safeId(id)}`, data)
+}
+
+// "This looks wrong" flags (lib/lab/flagRules.ts): one versioned folder per lab scan and checkpoint.
+const flagFolder = (labId: string, checkpoint: string) => `flags/${safeId(labId)}__${safeId(checkpoint)}`
+
+export async function getFlag(labId: string, checkpoint: string): Promise<LabFlag | null> {
+  return readLatest<LabFlag>(flagFolder(labId, checkpoint))
+}
+
+export async function saveFlag(f: LabFlag) {
+  await writeVersion(await bucket(), flagFolder(f.labId, f.checkpoint), f)
+}
+
+/** Every flag (newest version each), newest first. */
+export async function listFlags(limit = 500): Promise<LabFlag[]> {
+  const store = await bucket()
+  const { data, error } = await store.list('flags', { limit })
+  if (error) throw error
+  const folders = (data || []).filter((d) => d.name && !d.name.endsWith('.json')).map((d) => `flags/${d.name}`)
+  const out: LabFlag[] = []
+  for (let i = 0; i < folders.length; i += 20) out.push(...((await Promise.all(folders.slice(i, i + 20).map((f) => readLatest<LabFlag>(f)))).filter(Boolean) as LabFlag[]))
+  return out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
 }

@@ -103,3 +103,37 @@ export function groupFlags(flags: LabFlag[], undecidedOnly: boolean): { checkpoi
   for (const g of groups) g.flags.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   return groups.sort((a, b) => b.flags[0].updatedAt.localeCompare(a.flags[0].updatedAt))
 }
+
+type FlagJob = { id: string; scan_id: string; email?: string | null; url: string; status: string; snapshot?: { results?: unknown[] } | null }
+export type FlagDeps = {
+  getJob: (id: string) => Promise<FlagJob | null>
+  listJobsByPrefix: (prefix: string) => Promise<FlagJob[]>
+  getFlag: (labId: string, checkpoint: string) => Promise<LabFlag | null>
+  saveFlag: (f: LabFlag) => Promise<void>
+  isTestEmail: (email: string | null | undefined) => boolean
+  now: () => string
+}
+type Row = { ruleId: string; ruleTitle?: string; status?: string; passed?: boolean; reason?: string }
+const rowsOf = (j: FlagJob | null | undefined): Row[] => (j?.status === 'done' && Array.isArray(j.snapshot?.results) ? (j.snapshot!.results as Row[]) : [])
+
+/**
+ * Save (or update) a flag from a finished scan job: a free scan's job, or a paid report's own job (the flag
+ * lands on the page that holds the checkpoint). Storage is passed in (lib/lab/flags.ts) so this is testable.
+ * Anything else in the request (an answer, a reason) is ignored: they come from the stored results.
+ */
+export async function recordFlagWith(deps: FlagDeps, input: { jobId: string; checkpoint: string; comment?: string; where: 'results' | 'report'; [k: string]: unknown }): Promise<{ ok: true } | { status: 400 | 404; error: string }> {
+  let job = await deps.getJob(input.jobId)
+  if (!rowsOf(job).length) return { status: 404, error: 'Unknown or unfinished scan' }
+  if (job!.scan_id.startsWith('report_') && !job!.scan_id.includes('__')) {
+    const pages = (await deps.listJobsByPrefix(`${job!.scan_id}__`)).filter((p) => rowsOf(p).length)
+    const id = pageJobFor(input.checkpoint, pages.map((p) => ({ id: p.id, results: rowsOf(p) })))
+    job = pages.find((p) => p.id === id) || null
+  }
+  const row = rowsOf(job).find((r) => r.ruleId === input.checkpoint)
+  if (!job || !row) return { status: 404, error: 'Checkpoint not in this scan' }
+  const source = sourceOf(job, deps.isTestEmail(job.email))
+  const labId = labIdFor(source, job.scan_id)
+  const next = flagFromRow(row, { labId, url: job.url, source, where: input.where, comment: input.comment || '', now: deps.now() })
+  await deps.saveFlag(mergeFlag(await deps.getFlag(labId, input.checkpoint), next))
+  return { ok: true }
+}

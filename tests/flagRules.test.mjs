@@ -80,3 +80,62 @@ test('groups by checkpoint, newest first, undecided filter', () => {
   const open = groupFlags([f('a', 2, true), f('b', 1)], true)
   assert.deepEqual(open.map((g) => g.checkpoint), ['b'])
 })
+
+import { recordFlagWith } from '../lib/lab/flagRules.ts'
+
+function fakes(jobs, existing = null) {
+  const saved = []
+  return {
+    saved,
+    deps: {
+      getJob: async (id) => jobs.find((j) => j.id === id) || null,
+      listJobsByPrefix: async (p) => jobs.filter((j) => j.scan_id.startsWith(p)),
+      getFlag: async () => existing,
+      saveFlag: async (f) => { saved.push(f) },
+      isTestEmail: (e) => /@cxo\.studio$/.test(e || ''),
+      now: () => '2026-12-14T10:00:00.000Z',
+    },
+  }
+}
+const row = { ruleId: 'recAAAAAAAAAAAAAA', ruleTitle: 'Reviews', status: 'fail', passed: false, reason: 'No reviews' }
+const freeJob = { id: 'j1', scan_id: 'scan-1', email: 'a@b.com', url: 'https://s.com/products/a', status: 'done', snapshot: { results: [row] } }
+
+test('recordFlag saves a flag on the free scan\'s lab scan', async () => {
+  const { deps, saved } = fakes([freeJob])
+  assert.deepEqual(await recordFlagWith(deps, { jobId: 'j1', checkpoint: row.ruleId, comment: 'we have reviews', where: 'results', answer: 'pass' }), { ok: true })
+  assert.equal(saved.length, 1)
+  assert.equal(saved[0].labId, 'free-scan-1')
+  assert.equal(saved[0].answer, 'fail')
+  assert.equal(saved[0].comment, 'we have reviews')
+})
+
+test('recordFlag refuses unfinished jobs and unknown checkpoints, writing nothing', async () => {
+  for (const job of [{ ...freeJob, status: 'running' }, { ...freeJob, status: 'failed' }, { ...freeJob, snapshot: null }]) {
+    const { deps, saved } = fakes([job])
+    assert.equal((await recordFlagWith(deps, { jobId: 'j1', checkpoint: row.ruleId, where: 'results' })).status, 404)
+    assert.equal(saved.length, 0)
+  }
+  const { deps, saved } = fakes([freeJob])
+  assert.equal((await recordFlagWith(deps, { jobId: 'nope', checkpoint: row.ruleId, where: 'results' })).status, 404)
+  assert.equal((await recordFlagWith(deps, { jobId: 'j1', checkpoint: 'recBBBBBBBBBBBBBB', where: 'results' })).status, 404)
+  assert.equal(saved.length, 0)
+})
+
+test('a report flag lands on the page job that holds the checkpoint', async () => {
+  const parent = { id: 'p', scan_id: 'report_o1', email: 'b@b.com', url: 'https://s.com', status: 'done', snapshot: { kind: 'report', results: [row] } }
+  const home = { id: 'h', scan_id: 'report_o1__homepage', email: 'b@b.com', url: 'https://s.com/', status: 'done', snapshot: { results: [{ ruleId: 'recX' }] } }
+  const prod = { id: 'q', scan_id: 'report_o1__product', email: 'b@b.com', url: 'https://s.com/products/a', status: 'done', snapshot: { results: [row] } }
+  const { deps, saved } = fakes([parent, home, prod])
+  assert.deepEqual(await recordFlagWith(deps, { jobId: 'p', checkpoint: row.ruleId, where: 'report' }), { ok: true })
+  assert.equal(saved[0].labId, 'paid-report_o1__product')
+  assert.equal(saved[0].url, 'https://s.com/products/a')
+  assert.equal(saved[0].source, 'report')
+})
+
+test('flagging twice keeps one record with the first date', async () => {
+  const first = { labId: 'free-scan-1', checkpoint: row.ruleId, at: '2026-12-01T00:00:00.000Z', decision: { verdict: 'right', label: 'fail', at: 'x' } }
+  const { deps, saved } = fakes([freeJob], first)
+  await recordFlagWith(deps, { jobId: 'j1', checkpoint: row.ruleId, comment: 'again', where: 'results' })
+  assert.equal(saved[0].at, '2026-12-01T00:00:00.000Z')
+  assert.deepEqual(saved[0].decision, first.decision)
+})
