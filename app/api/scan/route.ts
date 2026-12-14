@@ -61,6 +61,7 @@ import { V2_MODEL } from '@/lib/scanV2/judge'
 import { saveEvidence, loadEvidence } from '@/lib/scanJobs/evidence'
 import { isBypass } from '@/lib/usage/bypass'
 import { saveTestScan } from '@/lib/lab/store'
+import { labIdFor } from '@/lib/lab/flagRules'
 import { saveLeadScan } from '@/lib/leads/store'
 import { checkDomainLimit, domainLimitMessage } from '@/lib/usage/domainLimit'
 import { checkScanLimit, registerScan } from '@/lib/usage/scanLimit'
@@ -1263,7 +1264,7 @@ export async function POST(request: NextRequest) {
         let labId: string | undefined
         const labSource = email && isTestEmail(email) ? 'test' : paidScan && reportJob ? 'report' : email ? 'free' : null
         if (labSource) {
-          const id = labSource === 'test' ? scanId || `scan-${Date.now()}` : `${labSource === 'report' ? 'paid' : 'free'}-${(scanId || reportJob || Date.now().toString(36)).replace(/[^a-zA-Z0-9_-]/g, '')}`
+          const id = labIdFor(labSource, scanId, reportJob)
           labId = await saveTestScan({
             id,
             url: validUrl,
