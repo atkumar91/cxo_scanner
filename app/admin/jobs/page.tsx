@@ -16,7 +16,7 @@ const FILTERS: { id: Filter; label: string }[] = [
 ]
 
 // jobs loaded from the API; the page shows them PAGE_SIZES[i] at a time
-const LOAD = 200
+const LOAD = 50
 const PAGE_SIZES = [10, 25, 50, 100] as const
 
 const COLS = 'lg:grid-cols-[110px_60px_1.1fr_1.2fr_80px_80px_90px_1.6fr_60px_50px]'
