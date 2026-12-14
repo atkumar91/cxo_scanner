@@ -39,7 +39,7 @@ const VERDICT_COLOR: Record<Verdict, { bg: string; fg: string }> = {
 
 export default function LabHome() {
   const [key, setKey] = useState('')
-  const [data, setData] = useState<{ scans: ScanRow[]; accuracy: AccRow[]; notes?: NoteRow[]; bias?: { blind: { labelled: number; agree: number }; review: { labelled: number; agree: number } } } | null>(null)
+  const [data, setData] = useState<{ scans: ScanRow[]; accuracy: AccRow[]; notes?: NoteRow[]; bias?: { blind: { labelled: number; agree: number }; review: { labelled: number; agree: number } }; flags30?: Record<string, { total: number; undecided: number }> } | null>(null)
   const [error, setError] = useState('')
   const [open, setOpen] = useState<string | null>(null)
   const [rejudge, setRejudge] = useState<{ busy: boolean; note: string }>({ busy: false, note: '' })
@@ -335,6 +335,9 @@ export default function LabHome() {
                           {VERDICT_LABEL[a.verdict]}
                         </span>
                         {a.flips > 0 && <span className="text-xs text-[var(--result-fail-fg)]">{a.flips} unstable</span>}
+                        <span className="w-24 text-right text-xs text-[var(--text-muted)]" title="Flagged by store owners (This looks wrong) in the last 30 days">
+                          {data.flags30?.[a.id]?.total ? <>{data.flags30[a.id].total} flag{data.flags30[a.id].total === 1 ? '' : 's'}{data.flags30[a.id].undecided ? <b className="text-[var(--text)]"> ({data.flags30[a.id].undecided} new)</b> : ''}</> : '–'}
+                        </span>
                         <span className="w-36 text-right text-sm text-[var(--text-muted)]" title="Stores where the scanner could not check this one are left out of the score">
                           {a.agree}/{a.labelled}
                           {a.unknown ? ` · ${a.unknown} not checked` : ''}
@@ -360,6 +363,11 @@ export default function LabHome() {
                               Move to audit only
                             </button>
                             {acting[a.id] && <span className="text-xs text-[var(--text-muted)]">{acting[a.id]}</span>}
+                            {!!data.flags30?.[a.id]?.total && (
+                              <Link href={`/lab/flags${q ? `${q}&` : '?'}checkpoint=${encodeURIComponent(a.id)}`} className="text-sm underline">
+                                See its flags →
+                              </Link>
+                            )}
                           </div>
                           {a.mismatches.length === 0 && <span className="text-[var(--text-muted)]">No disagreement with your labels.</span>}
                           {a.mismatches.map((m, i) => (

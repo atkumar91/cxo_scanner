@@ -1,6 +1,7 @@
 // Test lab: every saved test scan, with labelling progress and accuracy per checkpoint.
 import { NextRequest, NextResponse } from 'next/server'
-import { labAllowed, labelQueue } from '@/lib/lab/store'
+import { labAllowed, labelQueue, listFlags } from '@/lib/lab/store'
+import { flagCounts } from '@/lib/lab/flagRules'
 import { loadAllLabScans, scoreboard } from '@/lib/lab/scoreboard'
 import { liveLinks } from '@/lib/lab/links'
 
@@ -13,6 +14,8 @@ export async function GET(req: NextRequest) {
   try {
     const scans = await loadAllLabScans()
     const { rows: accuracy, bias } = scoreboard(scans)
+    // "This looks wrong" flags per checkpoint, last 30 days; the table still loads when they can't be read
+    const flags30 = flagCounts(await listFlags().catch((e) => { console.warn('[lab] flags not read', e); return [] }), new Date())
 
     // customer scans: link to what the customer saw (free scan results or paid report)
     const links = await liveLinks(scans.map(({ scan }) => ({ id: scan.id, source: scan.source, scanRef: scan.scanRef }))).catch(() => ({} as Awaited<ReturnType<typeof liveLinks>>))
@@ -42,6 +45,7 @@ export async function GET(req: NextRequest) {
       ),
       bias,
       accuracy,
+      flags30,
     })
   } catch (e) {
     return NextResponse.json({ error: String((e as Error)?.message || e) }, { status: 500 })
