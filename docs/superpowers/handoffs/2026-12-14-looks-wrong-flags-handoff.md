@@ -1,15 +1,23 @@
 # Handoff: "This looks wrong" flags
 
-Date: 2026-12-14 · Branch: `feat/looks-wrong-flags` (cut from `staging` at `2197b88`, **local only: not pushed,
-no PR**) · ClickUp: [6 | "This looks wrong" button](https://app.clickup.com/t/123yxub0t73), child of
+Date: 2026-12-14 · Branch: `feat/looks-wrong-flags` (cut from `staging` at `2197b88`, **pushed to origin, no PR**;
+preview: https://cxo-scanner-f7lqpsxap-cxo-studio.vercel.app/scan/run) · ClickUp: [6 | "This looks wrong" button](https://app.clickup.com/t/123yxub0t73), child of
 [SCANNER | Start here](https://app.clickup.com/t/123yxub0t6y).
 
 Read this, then the plan. Everything below is also in git except the local progress ledger (§9).
 
+## 0. Quick start for the next session
+
+1. `git fetch && git switch feat/looks-wrong-flags && npm ci && npm test && npx tsc --noEmit` (21 tests, clean).
+2. Read §4 (decisions and the two hard rules: **no token spend and no writes to shared data without asking**).
+3. What's left is §6 (end-to-end check on the preview) and the open items in §8. Nothing else is half-built.
+4. The sibling branch `feat/cart-checkout-updates` has its own handoff:
+   `docs/superpowers/handoffs/2026-12-14-cart-checkout-handoff.md` (on that branch).
+
 ## 1. Status in one paragraph
 
-All 7 plan tasks are built and committed locally, a fresh reviewer checked the whole branch, and its Critical
-and Important findings are fixed with tests. 21 unit tests pass, `npx tsc --noEmit` is clean. **No tokens were
+All 7 plan tasks are built, committed and **pushed** (Vercel preview built successfully, §12), a fresh reviewer
+checked the whole branch, and its Critical and Important findings are fixed with tests. 21 unit tests pass, `npx tsc --noEmit` is clean. **No tokens were
 spent and nothing was written to shared data**: every check used unit tests and the routes' refusal paths. The
 ticket's "Done when" (a flag from the results page shows in the lab within a minute, and Louis's decision changes
 the accuracy table) is **not yet proven end to end**, because that needs a real scan and writes to the shared lab
@@ -86,7 +94,8 @@ already did). More storage per scan; no extra AI cost. The capture spec's §2 fi
 - The same for a report flag (needs a test report: `POST /scan/api/report/test`, which runs scans: cost).
 - A background scan (from `/start`) now shows up under the lab's Free scans tab.
 - Visual check of `FlagLink` on the results page and of the Flags page (cmux browser).
-- Not pushed, no PR. Louis merges to `main`.
+- Pushed; **no PR yet**. Open one against `main` (or `staging`, as the team does) once §6 passes; Louis merges.
+- On the preview the lab needs the **preview's own `LAB_KEY`** (the key in local `.env.local` is refused there, §12).
 
 ## 7. Relation to `feat/cart-checkout-updates`
 
@@ -152,3 +161,42 @@ Node 24, `npm ci`, `npm run dev` → http://localhost:3000/scan/run. `.env.local
 Airtable `API_KEY`, OpenRouter, OpenAI, `LAB_KEY`, `SCAN_SELF_URL`. Lab pages need `?key=LAB_KEY`. Checks:
 `npm test`, `npx tsc --noEmit` (`npm run lint` is not configured). If `tsc` complains about
 `.next/types/app/api/lab/capture`, that's a stale generated file from the cart branch: delete it.
+
+## 12. Previews and environment (checked 2026-12-14, read-only, no tokens)
+
+| Branch | Head | Vercel preview |
+|---|---|---|
+| `feat/looks-wrong-flags` | this handoff's commit | https://cxo-scanner-f7lqpsxap-cxo-studio.vercel.app/scan/run |
+| `feat/cart-checkout-updates` | `92b1736` | https://cxo-scanner-i32v1jp0b-cxo-studio.vercel.app/scan/run |
+
+Found with `gh api repos/cxostudio/cxo_scanner/deployments?sha=<commit>` → `/deployments/<id>/statuses`
+(`environment_url`). A new push makes a new preview URL; the branch URL pattern is in Vercel.
+
+What was checked on the flags preview (all GET or refused requests, nothing written):
+- Pages are public: no Vercel login wall (`/scan/run` → 200).
+- Airtable works: `/scan/api/conversion-checkpoints?pageType=product` → 125 rules of 297. So the broken
+  `API_URL` seen in the preview env export (cart handoff §6) does not break the deployed preview.
+- Supabase reads work: `POST /scan/api/flags` with an unknown job → 404 (a broken database gives 500).
+- **`LAB_KEY` differs on the preview:** the key in local `.env.local` gets 403 on `/scan/api/lab/flags`. Use the
+  preview's own `LAB_KEY` from Vercel (Preview environment), or ask Louis.
+- Not checked: PageSpeed and Browserbase on the preview (they only run inside a scan: cost).
+
+Local environment (`.env.local`, git-ignored) and its history:
+- Values came from a Vercel **preview** env export (`~/Downloads/envs.md`, since deleted). Several were malformed
+  there (pasted comments, `SUPABASE_URL` ending in `/rest/v1/`, `API_URL` = the Airtable web link) and were
+  cleaned locally; `API_URL` was removed (the code default works). `PAGESPEED_API_KEY` had no value at all.
+  Louis should still check these in Vercel, Preview and Production (the deployed preview works, so the export
+  itself may have been the problem).
+- Local points at the **production** Supabase. Resend, Stripe and Browserbase keys are not set locally.
+
+## 13. Security notes
+
+- **Cron routes trust a header anyone can send** (`x-vercel-cron: 1`): `app/api/followups/run/route.ts`
+  (follow-up emails, stuck-scan sweep, paid-order watch, and it returns a detailed log) and
+  `app/api/checkpoints/refresh/route.ts`. Pre-existing on `staging`, flagged by the automated security review
+  on the first push. Fix on its own branch: require `Authorization: Bearer <CRON_SECRET>` (Vercel crons send it
+  when `CRON_SECRET` is set), refuse when it isn't configured, stop returning the log.
+- **Rotate the Airtable token:** during setup, short key prefixes and a 17-character part of an Airtable token
+  ID were printed in a chat transcript (not the secret half). Rotating that token is advised.
+- `POST /scan/api/flags` is public and has no rate limit (deferred minor, §10).
+
