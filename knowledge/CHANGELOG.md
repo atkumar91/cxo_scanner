@@ -3,6 +3,23 @@
 What changed, why, and how to undo it. Newest first. Rules, accuracy and lessons per checkpoint are in
 `knowledge/checkpoints/` (nightly snapshot); this file is for decisions about the engine and the offer.
 
+## 14 Dec 2026: "This looks wrong" flags (branch `feat/looks-wrong-flags`, not merged)
+
+ClickUp subtask 6. Specs: `docs/superpowers/specs/2026-12-14-flags-*.md`.
+
+- **Why:** store owners spot wrong findings on their own store; until now only the report's "Is this
+  wrong?" existed, and it only emailed the team.
+- **What:**
+  - a "This looks wrong" link on every finding of the free results page and the report (optional one-line
+    comment);
+  - a flag points at the lab scan already saved for that scan (screenshots and answers are already kept for
+    every scan), stored in the lab bucket (`flags/`), no new table;
+  - `/scan/lab/flags`: grouped by checkpoint, undecided first; Louis decides "AI was right" / "AI was wrong",
+    and both save a lab label (owner decision) that the accuracy table counts; undo restores the earlier label;
+  - the accuracy list shows flags in the last 30 days per checkpoint.
+- **Kept:** report flags still email the team; free-scan flags go to the lab only. No customer email on a flag.
+- **Undo:** revert the branch's commits; flags already saved stay in `flags/` in the lab bucket, harmless.
+
 ## 8 Dec 2026: launch on LinkedIn
 
 ### Paid report hidden from the public

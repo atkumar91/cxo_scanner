@@ -44,6 +44,10 @@ Archived records are ignored like Off.
 write "Scanner status" (and "Check method" for audit) back to Airtable (`app/api/lab/promote`).
 Rule of thumb used so far: promote to Live once it's right on the test stores, keep Draft otherwise.
 
+Store owners' "This looks wrong" flags (results page and report) land on `/lab/flags`. Deciding one
+("AI was right" / "AI was wrong") saves a label on that scan, so it counts toward the 90% like any label;
+the lab's accuracy list shows each checkpoint's flags in the last 30 days.
+
 ## Test stores
 32 stores the full report was run on (Nov 2026): `docs/test-stores.csv`, with the last outcome and known issues.
 Open a report: `https://cxo.studio/scan/report?id=<report id>`.
