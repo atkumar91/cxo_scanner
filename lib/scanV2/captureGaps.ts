@@ -76,6 +76,15 @@ export function captureGaps(ev: GapEvidence): CaptureGap[] {
   return out
 }
 
+/** The cart note for one add to cart through Shopify's /cart/add.js. A success always starts with
+ *  "one item": the capture and measured.ts key on it. A refusal keeps Shopify's own reason for codeOf. */
+export function addNote(r: { ok: boolean; count?: number; status?: number; description?: string; fallback?: boolean; quantity?: number; allSoldOut?: boolean }): string {
+  if (r.allSoldOut) return 'add to cart refused (all products sold out)'
+  if (!r.ok) return `add to cart refused (${r.status ?? 'no answer'}${r.description ? `: ${r.description.slice(0, 140)}` : ''})`
+  const how = r.fallback ? ' (another product: the one scanned is sold out)' : r.quantity && r.quantity > 1 ? ` (quantity ${r.quantity}: the store's minimum)` : ''
+  return `one item added${how}, cart now holds ${r.count ?? '?'}`
+}
+
 /** What the audit and the scan diagnostics report about cart and checkout: no images, no page text. */
 export function captureSummary(ev: GapEvidence) {
   return {

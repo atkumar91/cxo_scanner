@@ -11,7 +11,8 @@ import os from 'os'
 import path from 'path'
 import { launchPuppeteerBrowser, type LaunchedBrowser } from '@/lib/puppeteer/launchPuppeteer'
 import { detectPageTypeFromUrl, type UrlPageType } from '@/lib/conversionCheckpoints/pageType'
-import { isOrderOrPaymentRequest, isSafeCheckoutField, pickAgeYes } from './checkoutSafety'
+import { isOrderOrPaymentRequest, isSafeCheckoutField, isSafeProductField, minQuantity, pickAgeYes } from './checkoutSafety'
+import { addNote } from './captureGaps'
 
 /** Pages whose request listener already aborts order and payment requests (one listener per page:
  *  with interception on, a second listener answering the same request throws). */
@@ -2287,6 +2288,25 @@ export async function open(page: Page, url: string) {
 }
 
 /**
+ * Required personalisation in the product's add-to-cart form (engraving, gift message): "Test" in each empty
+ * required text field that isSafeProductField allows (never email, phone, a name or a card). Product page
+ * only (owner decision 2026-12-14); checkout never gets here.
+ */
+async function fillPersonalisation(page: Page) {
+  const fields = await page.$$('form[action*="/cart/add"] input[required], form[action*="/cart/add"] textarea[required]').catch(() => [])
+  for (const f of fields) {
+    const d = await f
+      .evaluate((e) => {
+        const r = e.getBoundingClientRect()
+        return { name: e.getAttribute('name'), type: e.getAttribute('type'), autocomplete: e.getAttribute('autocomplete'), tag: e.tagName.toLowerCase(), empty: !(e as HTMLInputElement).value, visible: r.width > 0 && r.height > 0 }
+      })
+      .catch(() => null)
+    if (!d || !d.empty || !d.visible || !isSafeProductField(d)) continue
+    await f.type('Test', { delay: 15 }).catch(() => {})
+  }
+}
+
+/**
  * Like a shopper: pick an option if one is required, then click the real "Add to cart" button.
  * For storefronts without Shopify's /cart.js (headless): success shows as a cart drawer or a cart count.
  * The store's own add-to-cart request usually names the variant (gid://shopify/ProductVariant/…):
@@ -2341,6 +2361,7 @@ async function clickAddToCart(page: Page): Promise<{ ok: boolean; note: string; 
       s0 = await state()
       if (!s0.found || s0.disabled) return { ok: false, note: 'add-to-cart button stays disabled (option needed)' }
     }
+    await fillPersonalisation(page)
     await page.mouse.click(s0.x!, s0.y!)
     await new Promise((r) => setTimeout(r, 2500))
     await page.waitForNetworkIdle({ idleTime: 600, timeout: 6000 }).catch(() => {})
@@ -2368,28 +2389,54 @@ async function clickAddToCart(page: Page): Promise<{ ok: boolean; note: string; 
 
 /** One item into the Shopify cart, then the header again: does the cart icon show the count? */
 async function cartTest(page: Page): Promise<{ note: string; tile?: Tile }> {
-  const note = await page
-    .evaluate(async () => {
-      try {
-        // the variant: from the product JSON, or from the theme's own add-to-cart form when that JSON is
-        // blocked (bot protection sometimes refuses /products/x.js after a few page loads)
-        let id: string | number | null = null
-        const r = await fetch(location.pathname.replace(/\/$/, '') + '.js').catch(() => null)
-        if (r && r.ok) {
-          const prod = await r.json()
-          const v = prod.variants.find((x: any) => x.available) || prod.variants[0]
-          id = v?.id ?? null
+  // the variant: from the product JSON, or from the theme's own add-to-cart form when that JSON is blocked
+  // (bot protection sometimes refuses /products/x.js after a few page loads). A sold-out product: another
+  // product of the store fills the cart, for the cart and checkout steps only (owner decision 2026-12-14).
+  type Added = { ok: boolean; status?: number; description?: string; count?: number; fallback?: boolean; allSoldOut?: boolean; id?: number; none?: string }
+  const add = (qty: number, fixed: number | null) =>
+    page
+      .evaluate(async (qty: number, fixed: number | null): Promise<Added> => {
+        try {
+          let id: number | null = fixed
+          let fallback = false
+          if (!id) {
+            const r = await fetch(location.pathname.replace(/\/$/, '') + '.js').catch(() => null)
+            if (r && r.ok) {
+              const prod = await r.json().catch(() => null)
+              const v = (prod?.variants || []).find((x: { available: boolean }) => x.available)
+              if (v) id = v.id
+              else if (prod?.variants?.length) {
+                const list = await fetch('/products.json?limit=10').then((x) => x.json()).catch(() => null)
+                const other = (list?.products || []).flatMap((p: { variants?: { id: number; available: boolean }[] }) => p.variants || []).find((x: { available: boolean }) => x.available)
+                if (!other) return { ok: false, allSoldOut: true }
+                id = other.id
+                fallback = true
+              }
+            }
+            if (!id) id = Number((document.querySelector('form[action*="/cart/add"] [name="id"]') as HTMLInputElement | null)?.value) || null
+            if (!id) return { ok: false, none: `not a Shopify product endpoint (${r ? r.status : 'no answer'}, page: ${document.title.slice(0, 40)})` }
+          }
+          const a = await fetch('/cart/add.js', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: [{ id, quantity: qty }] }) })
+          if (!a.ok) {
+            const j = await a.json().catch(() => null)
+            return { ok: false, status: a.status, description: j?.description || j?.message, id }
+          }
+          const c = await (await fetch('/cart.js')).json()
+          return { ok: true, count: c.item_count, fallback, id }
+        } catch (e) {
+          return { ok: false, none: 'cart test failed' }
         }
-        if (!id) id = (document.querySelector('form[action*="/cart/add"] [name="id"]') as HTMLInputElement | null)?.value || null
-        if (!id) return `not a Shopify product endpoint (${r ? r.status : 'no answer'}, page: ${document.title.slice(0, 40)})`
-        const a = await fetch('/cart/add.js', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: [{ id: Number(id), quantity: 1 }] }) })
-        const c = await (await fetch('/cart.js')).json()
-        return a.ok ? `one item added, cart now holds ${c.item_count}` : `add to cart refused (${a.status})`
-      } catch (e) {
-        return 'cart test failed'
-      }
-    })
-    .catch(() => 'cart test failed')
+      }, qty, fixed)
+      .catch((): Added => ({ ok: false, none: 'cart test failed' }))
+  let added = await add(1, null)
+  let quantity = 1
+  // a minimum-quantity app refused one item: once more with the quantity it asks for (2 to 10)
+  const min = !added.ok && added.id ? minQuantity(added.description) : null
+  if (min) {
+    const again = await add(min, added.id!)
+    if (again.ok) { added = { ...again, fallback: added.fallback }; quantity = min }
+  }
+  const note = added.none ?? addNote({ ...added, quantity })
   if (!note.startsWith('one item')) return { note }
   await page.reload({ waitUntil: 'domcontentloaded', timeout: 20000 }).catch(() => {})
   await new Promise((r) => setTimeout(r, 2500))
@@ -2818,7 +2865,12 @@ function firstVariant(shopPage: Page, productPath: string): Promise<string[]> {
     .evaluate(async (pp: string) => {
       const path = pp.replace(/\/$/, '')
       const p = await fetch(`${path}.js`).then((r) => r.json()).catch(() => null)
-      const v = p && (p.variants || []).find((x: { available: boolean }) => x.available)
+      let v = p && (p.variants || []).find((x: { available: boolean }) => x.available)
+      // sold out: another product of the store, like cartTest (owner decision 2026-12-14)
+      if (!v && p?.variants?.length) {
+        const list = await fetch('/products.json?limit=10').then((r) => r.json()).catch(() => null)
+        v = (list?.products || []).flatMap((q: { variants?: { id: number; available: boolean }[] }) => q.variants || []).find((x: { available: boolean }) => x.available)
+      }
       return v ? [`${v.id}:1`] : []
     }, productPath)
     .catch(() => [])

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { captureGaps, captureSummary, gapSentence } from '../lib/scanV2/captureGaps.ts'
+import { addNote, captureGaps, captureSummary, gapSentence } from '../lib/scanV2/captureGaps.ts'
 
 const full = { cartView: {}, mobileCartView: {}, checkout: [{}], mobileCheckout: [{}], cartTest: 'one item added, cart now holds 1' }
 const noCheckout = (checkoutNote) => ({ ...full, checkout: [], mobileCheckout: [], checkoutNote })
@@ -79,4 +79,20 @@ test('capture summary: booleans, counts, notes and gaps, never images', () => {
     checkoutShippingNote: 'shipping methods did not appear for the test address',
     captureGaps: [{ area: 'checkout', device: 'mobile', code: 'other', note: 'mobile checkout not captured' }],
   })
+})
+
+test('add-to-cart notes keep the "one item" prefix the capture relies on', () => {
+  assert.equal(addNote({ ok: true, count: 1 }), 'one item added, cart now holds 1')
+  assert.equal(addNote({ ok: true, count: 1, fallback: true }), 'one item added (another product: the one scanned is sold out), cart now holds 1')
+  assert.equal(addNote({ ok: true, count: 2, quantity: 2 }), "one item added (quantity 2: the store's minimum), cart now holds 2")
+})
+
+test('refused adds carry Shopify\'s reason, and it classifies', () => {
+  const sold = addNote({ ok: false, status: 422, description: "The product 'X' is already sold out." })
+  assert.equal(sold, "add to cart refused (422: The product 'X' is already sold out.)")
+  assert.equal(code(noCart(sold), 'cart'), 'sold_out')
+  assert.equal(addNote({ ok: false, status: 422 }), 'add to cart refused (422)')
+  assert.equal(code(noCart(addNote({ ok: false, status: 422, description: 'The minimum quantity is 20' })), 'cart'), 'add_refused')
+  assert.equal(addNote({ ok: false, allSoldOut: true }), 'add to cart refused (all products sold out)')
+  assert.equal(code(noCart(addNote({ ok: false, allSoldOut: true })), 'cart'), 'sold_out')
 })
