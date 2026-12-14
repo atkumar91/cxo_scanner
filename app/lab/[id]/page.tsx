@@ -19,6 +19,7 @@ type Scan = {
   url: string
   niche: string
   cartKind?: string
+  checkoutGap?: string
   shopify: boolean
   checkpoints: Checkpoint[]
   answers?: Answer[]
@@ -292,6 +293,7 @@ export default function LabScan({ params }: { params: { id: string } }) {
           {scan.niche}
           {scan.shopify ? ' · Shopify' : ''}
           {scan.cartKind ? ` · cart: ${scan.cartKind}` : ''}
+          {scan.checkoutGap ? ` · checkout: ${scan.checkoutGap}` : ''}
         </span>
         <span className="text-sm font-semibold">{done}/{scan.checkpoints.length} labelled</span>
         <button
