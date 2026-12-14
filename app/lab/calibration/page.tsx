@@ -36,6 +36,7 @@ export default function Calibration() {
       <div className="mx-auto flex max-w-[1100px] flex-col gap-6">
         <header className="flex flex-col gap-2">
           <Link href={`/lab${kq ? `?${kq}` : ''}`} className="text-sm text-[var(--text-muted)] hover:underline">← Lab</Link>
+          <p className="text-xs text-[var(--text-muted)]">Checkpoint links below open the store with Louis&apos;s labels (to discuss a disagreement), not the calibration set.</p>
           <h1 className="font-[family-name:var(--font-display)] text-[32px] font-bold tracking-[-0.03em]">Calibration{as ? ` · ${as}` : ''}</h1>
           <p className="max-w-[760px] text-sm leading-relaxed text-[var(--text-muted)]">
             A second labeller labels the same stores as Louis, blind, by opening a lab scan with <code>?as=&lt;name&gt;</code> (their labels are kept apart and never count in the accuracy table). At 90% agreement or more over 3 stores they label alone; Louis then checks a sample.

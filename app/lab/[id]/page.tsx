@@ -9,7 +9,7 @@
 import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ExampleCrop } from './ExampleCrop'
-import { canSaveUnsure, focusTiles, keyAction, validLabeller } from '@/lib/lab/labelling'
+import { canSaveUnsure, focusTiles, keyAction, shouldTime, validLabeller } from '@/lib/lab/labelling'
 
 /** ?as=<name>: a second labeller calibrating against Louis (their own labels, always blind). */
 const calibratingAs = () => (typeof window === 'undefined' ? null : validLabeller(new URLSearchParams(window.location.search).get('as')))
@@ -207,8 +207,10 @@ export default function LabScan({ params }: { params: { id: string } }) {
       setLabels(next)
       setModes(nextModes)
       setDisagree(false)
-      if (!calibratingAs()) pendingTimings.current[cp.id] = Date.now() - shownAt.current
+      if (shouldTime(labels[cp.id], !!calibratingAs())) pendingTimings.current[cp.id] = Date.now() - shownAt.current
       if (queue && cp.id === queue.cp) {
+        // a pending debounced save (e.g. from typing the Unsure reason) holds the old labels: cancel it, this PUT has everything
+        window.clearTimeout(saveTimer.current)
         setSaved('saving')
         // calibration (?as=) saves the second labeller's set, never Louis's
         const qk = `?${key ? `key=${encodeURIComponent(key)}` : ''}${asParam()}`
@@ -220,7 +222,7 @@ export default function LabScan({ params }: { params: { id: string } }) {
             if (key) qs.set('key', key)
             const d = await fetch(api(`/lab/queue?${qs}`)).then((x) => x.json())
             const nextScan = (d.scans as { id: string; label: string | null }[]).find((x) => !x.label && x.id !== params.id)
-            window.location.href = nextScan ? `/scan/lab/${nextScan.id}?cp=${queue.cp}&queue=1${key ? `&key=${encodeURIComponent(key)}` : ''}${asParam()}` : `/scan/lab/queue${key ? `?key=${encodeURIComponent(key)}` : ''}`
+            window.location.href = nextScan ? `/scan/lab/${nextScan.id}?cp=${queue.cp}&queue=1${key ? `&key=${encodeURIComponent(key)}` : ''}${asParam()}` : `/scan/lab/queue?${key ? `key=${encodeURIComponent(key)}` : ''}${asParam()}`
           })
           .catch(() => setSaved('error'))
         return
@@ -251,8 +253,11 @@ export default function LabScan({ params }: { params: { id: string } }) {
   useEffect(() => { setAsking(false); setWholePage(false); shownAt.current = Date.now() }, [cp?.id])
 
   // a link to one checkpoint (#rec…, from the Unsure list or calibration): open the page on it
+  // once per scan: reloads (mode switch, refreshed images) must not jump back
+  const hashApplied = useRef('')
   useEffect(() => {
-    if (!scan) return
+    if (!scan || hashApplied.current === scan.id) return
+    hashApplied.current = scan.id
     const at = scan.checkpoints.findIndex((c) => c.id === window.location.hash.slice(1))
     if (at >= 0) setI(at)
   }, [scan])
@@ -326,11 +331,12 @@ export default function LabScan({ params }: { params: { id: string } }) {
         <div className="flex flex-wrap items-center gap-2 rounded-[var(--radius-md)] bg-[var(--surface-muted)] px-3 py-2 text-sm text-[var(--text)]">
           <b>Labelling one checkpoint across stores.</b>
           <span className="text-[var(--text-muted)]">{queue.left} more {queue.left === 1 ? 'store' : 'stores'} to go after this one. Your label saves and opens the next store.</span>
-          <Link href={`/lab/queue${q}`} className="ml-auto underline">Pick another checkpoint</Link>
+          <Link href={`/lab/queue?${key ? `key=${encodeURIComponent(key)}` : ''}${asParam()}`} className="ml-auto underline">Pick another checkpoint</Link>
         </div>
       )}
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <Link href={`/lab${q}`} className="text-sm text-[var(--text-muted)] hover:underline">← Lab</Link>
+        {/* calibrating: back to the calibration page, never into Louis's lab (its links would label as Louis) */}
+        <Link href={calibratingAs() ? `/lab/calibration?${key ? `key=${encodeURIComponent(key)}` : ''}${asParam()}` : `/lab${q}`} className="text-sm text-[var(--text-muted)] hover:underline">{calibratingAs() ? '← Calibration' : '← Lab'}</Link>
         <h1 className="min-w-0 flex-1 truncate font-[family-name:var(--font-display)] text-2xl font-bold tracking-[-0.02em]">
           <a href={scan.url} target="_blank" rel="noreferrer" className="hover:underline">{host}</a>
         </h1>
@@ -340,7 +346,7 @@ export default function LabScan({ params }: { params: { id: string } }) {
           {scan.cartKind ? ` · cart: ${scan.cartKind}` : ''}
         </span>
         <span className="text-sm font-semibold">{done}/{scan.checkpoints.length} labelled</span>
-        <button
+        {!calibratingAs() && <button
           type="button"
           className="text-sm text-[var(--text-muted)] hover:underline"
           onClick={async () => {
@@ -350,7 +356,7 @@ export default function LabScan({ params }: { params: { id: string } }) {
           }}
         >
           Delete
-        </button>
+        </button>}
         {calibratingAs() && (
           <span className="rounded-[var(--radius-pill)] bg-[var(--result-pass-bg)] px-3 py-1 text-[13px] font-semibold text-[var(--result-pass-fg)]">Calibration labels as {calibratingAs()}: Louis&apos;s labels are not changed</span>
         )}

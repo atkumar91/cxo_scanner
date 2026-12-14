@@ -128,3 +128,9 @@ export function labelSpeed(entries: { ms: number; at: string }[], now: Date): { 
   }
   return { week: { median: median(week), count: week.length }, before: { median: median(before), count: before.length } }
 }
+
+/** Time only a checkpoint's first label (a quick correction would otherwise replace it and pull the median
+ *  down), and never calibration labels. */
+export function shouldTime(previous: string | undefined, calibrating: boolean): boolean {
+  return !calibrating && !previous
+}

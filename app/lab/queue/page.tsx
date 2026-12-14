@@ -43,7 +43,9 @@ export default function LabelQueue() {
     const d = await fetch(api(`/lab/queue?${qs}`)).then((x) => x.json()).catch(() => null)
     const next = d?.scans?.find((s: { label: string | null }) => !s.label) || d?.scans?.[0]
     if (!next) return setGoing('')
-    window.location.href = `/scan/lab/${next.id}?cp=${r.id}&queue=1${key ? `&key=${encodeURIComponent(key)}` : ''}`
+    // calibrating (?as=): keep labelling into the calibration set
+    const as = new URLSearchParams(window.location.search).get('as')
+    window.location.href = `/scan/lab/${next.id}?cp=${r.id}&queue=1${key ? `&key=${encodeURIComponent(key)}` : ''}${as ? `&as=${encodeURIComponent(as)}` : ''}`
   }
 
   return (

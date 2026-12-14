@@ -95,3 +95,11 @@ test('label speed: median seconds this week vs the 30 days before', () => {
   assert.deepEqual(r, { week: { median: 20, count: 3 }, before: { median: 50, count: 2 } })
   assert.deepEqual(labelSpeed([], now), { week: { median: null, count: 0 }, before: { median: null, count: 0 } })
 })
+
+import { shouldTime } from '../lib/lab/labelling.ts'
+
+test('only a checkpoint\'s first label is timed, and never in calibration', () => {
+  assert.equal(shouldTime(undefined, false), true)
+  assert.equal(shouldTime('pass', false), false)
+  assert.equal(shouldTime(undefined, true), false)
+})
