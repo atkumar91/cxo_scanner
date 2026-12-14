@@ -9,6 +9,7 @@
 import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ExampleCrop } from './ExampleCrop'
+import { canSaveUnsure, keyAction } from '@/lib/lab/labelling'
 import { api } from '@/lib/base'
 
 type Label = 'pass' | 'fail' | 'na' | 'skip'
@@ -51,9 +52,10 @@ const BUTTONS: { label: Label; word: string; key: string; fg: string; bg: string
   { label: 'pass', word: 'Pass', key: 'P', fg: 'var(--result-pass-fg)', bg: 'var(--result-pass-bg)' },
   { label: 'fail', word: 'Fail', key: 'F', fg: 'var(--result-fail-fg)', bg: 'var(--result-fail-bg)' },
   { label: 'na', word: 'Not relevant', key: 'N', fg: 'var(--text)', bg: 'var(--surface-muted)' },
-  { label: 'skip', word: "Can't tell", key: 'S', fg: 'var(--text-muted)', bg: 'var(--surface-muted)' },
+  // Unsure (stored as skip, left out of accuracy): needs one line why, goes to Louis's list (/lab/unsure)
+  { label: 'skip', word: 'Unsure', key: 'U', fg: 'var(--text-muted)', bg: 'var(--surface-muted)' },
 ]
-const WORD: Record<string, string> = { pass: 'Pass', fail: 'Fail', na: 'Not relevant', skip: "Can't tell", unknown: "Couldn't check" }
+const WORD: Record<string, string> = { pass: 'Pass', fail: 'Fail', na: 'Not relevant', skip: 'Unsure', unknown: "Couldn't check" }
 const tabOf = (label: string): Tab =>
   /CHECKOUT/.test(label) ? 'checkout' : /^gallery overview/.test(label) ? 'gallery' : /MENU opened/.test(label) ? 'menu' : /cart (view|page)|CART PAGE|cart drawer|header AFTER|EMPTY cart/i.test(label) ? 'cart' : /^mobile/i.test(label) ? 'mobile' : 'desktop'
 /** Cart tab: the empty cart first, then the cart with one item, the cart page, the header last. */
@@ -76,6 +78,9 @@ export default function LabScan({ params }: { params: { id: string } }) {
   // ?queue=1&cp=rec…: label this one checkpoint across stores; each label moves on to the next store
   const [queue, setQueue] = useState<{ cp: string; left: number; total: number } | null>(null)
   const saveTimer = useRef<number>(0)
+  // Unsure waits for its one-line reason (lib/lab/labelling.ts canSaveUnsure)
+  const [asking, setAsking] = useState(false)
+  const noteRef = useRef<HTMLTextAreaElement>(null)
 
   const load = useCallback(
     (reveal: boolean, k: string, keepLabels = false) => {
@@ -216,21 +221,40 @@ export default function LabScan({ params }: { params: { id: string } }) {
     persist(labels, next, modes)
   }
 
+  /** Unsure: saved at once when the reason is already there, else the note field asks for it first. */
+  const unsure = useCallback(() => {
+    if (!cp) return
+    if (canSaveUnsure(notes[cp.id])) return setLabel('skip')
+    setAsking(true)
+    window.setTimeout(() => noteRef.current?.focus(), 0)
+  }, [cp, notes, setLabel])
+
+  useEffect(() => setAsking(false), [cp?.id])
+
+  // a link to one checkpoint (#rec…, from the Unsure list or calibration): open the page on it
+  useEffect(() => {
+    if (!scan) return
+    const at = scan.checkpoints.findIndex((c) => c.id === window.location.hash.slice(1))
+    if (at >= 0) setI(at)
+  }, [scan])
+
   useEffect(() => {
     if (compare) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || ['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName)) return
-      const k = e.key.toLowerCase()
-      const b = BUTTONS.find((x) => x.key.toLowerCase() === k)
-      if (k === 'a' && shown && ai) setLabel(ai.answer as Label)
-      else if (k === 'd' && shown) setDisagree(true)
-      else if (b) setLabel(b.label)
-      else if (e.key === 'ArrowRight') setI((n) => Math.min(n + 1, (scan?.checkpoints.length || 1) - 1))
-      else if (e.key === 'ArrowLeft') setI((n) => Math.max(n - 1, 0))
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      const act = keyAction(e.key, { typing: ['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName), aiShown: !!(shown && ai) })
+      if (!act) return
+      e.preventDefault()
+      if (act === 'accept') setLabel(ai!.answer as Label)
+      else if (act === 'disagree') setDisagree(true)
+      else if (act === 'unsure') unsure()
+      else if (act === 'next') setI((n) => Math.min(n + 1, (scan?.checkpoints.length || 1) - 1))
+      else if (act === 'prev') setI((n) => Math.max(n - 1, 0))
+      else setLabel(act)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [compare, setLabel, scan, shown, ai])
+  }, [compare, setLabel, scan, shown, ai, unsure])
 
   const images = useMemo(() => {
     const list = (scan?.images || []).filter((img) => tabOf(img.label) === tab)
@@ -397,7 +421,7 @@ export default function LabScan({ params }: { params: { id: string } }) {
                   <button
                     key={b.label}
                     type="button"
-                    onClick={() => setLabel(b.label)}
+                    onClick={() => (b.label === 'skip' ? unsure() : setLabel(b.label))}
                     className="flex items-center justify-between rounded-[var(--radius-md)] border px-3 py-2.5 text-sm font-semibold transition-colors"
                     style={{ borderColor: on ? b.fg : 'var(--border)', background: on ? b.bg : 'var(--surface)', color: on ? b.fg : 'var(--text)' }}
                   >
@@ -408,6 +432,7 @@ export default function LabScan({ params }: { params: { id: string } }) {
               })}
             </div>
             )}
+            <p className="text-[11px] text-[var(--text-muted)]">Keys: P pass · F fail · N not relevant · U unsure · ← → move</p>
             <div className="flex justify-between text-sm">
               <button type="button" disabled={i === 0} onClick={() => setI(i - 1)} className="text-[var(--text-muted)] hover:underline disabled:opacity-40">← Previous</button>
               <button
@@ -422,13 +447,22 @@ export default function LabScan({ params }: { params: { id: string } }) {
               </button>
             </div>
             <label className="flex flex-col gap-1.5 text-xs text-[var(--text-muted)]">
-              Note on the definition (optional)
+              {asking ? <b className="text-[var(--text)]">Why are you unsure? One line, it goes to Louis. Enter saves, Esc cancels.</b> : 'Note on the definition (optional)'}
               <textarea
+                ref={noteRef}
                 value={notes[cp.id] || ''}
                 onChange={(e) => setNote(e.target.value)}
+                onKeyDown={(e) => {
+                  if (!asking) return
+                  if (e.key === 'Escape') { e.preventDefault(); setAsking(false) }
+                  else if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault()
+                    if (canSaveUnsure(notes[cp.id])) { setAsking(false); setLabel('skip') }
+                  }
+                }}
                 rows={2}
                 maxLength={1000}
-                placeholder="e.g. the definition asks for two benefits, one is enough here because…"
+                placeholder={asking ? 'e.g. the rule says "visible", the badge only shows on hover' : 'e.g. the definition asks for two benefits, one is enough here because…'}
                 className="resize-y rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)] outline-none focus:border-[var(--border-strong)]"
               />
             </label>
