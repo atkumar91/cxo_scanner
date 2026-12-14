@@ -11,6 +11,33 @@ import os from 'os'
 import path from 'path'
 import { launchPuppeteerBrowser, type LaunchedBrowser } from '@/lib/puppeteer/launchPuppeteer'
 import { detectPageTypeFromUrl, type UrlPageType } from '@/lib/conversionCheckpoints/pageType'
+import { isOrderOrPaymentRequest, isSafeCheckoutField } from './checkoutSafety'
+
+/** Pages whose request listener already aborts order and payment requests (one listener per page:
+ *  with interception on, a second listener answering the same request throws). */
+const GUARDED = new WeakSet<Page>()
+type GuardedRequest = { url: () => string; method: () => string; postData: () => string | undefined; abort: () => Promise<void> }
+/** Never place an order, never send card data: abort it, say so loudly (no body: it can hold an address). */
+function blockOrder(req: GuardedRequest): boolean {
+  if (!isOrderOrPaymentRequest({ url: req.url(), method: req.method(), postData: req.postData() })) return false
+  let where = req.url()
+  try { const u = new URL(where); where = `${u.host}${u.pathname}` } catch {}
+  console.error(`[capture] BLOCKED order/payment request ${where}`)
+  void req.abort().catch(() => {})
+  return true
+}
+/** Pages that never ran prepare() (Browserbase checkout, SCANV2_NOBLOCK): the same guard, nothing else blocked. */
+async function guardOrders(page: Page) {
+  if (GUARDED.has(page)) return
+  GUARDED.add(page)
+  await page.setRequestInterception(true).catch(() => {})
+  page.on('request', (req) => {
+    try {
+      if (blockOrder(req)) return
+      void req.continue().catch(() => {})
+    } catch {}
+  })
+}
 
 export type Tile = { label: string; dataUrl: string }
 export type Evidence = {
@@ -1948,8 +1975,10 @@ export async function prepare(page: Page) {
     .catch(() => {})
   if (process.env.SCANV2_NOBLOCK) return
   await page.setRequestInterception(true).catch(() => {})
+  GUARDED.add(page)
   page.on('request', (req) => {
     try {
+      if (blockOrder(req)) return
       const type = req.resourceType()
       let host = ''
       try {
@@ -2623,11 +2652,14 @@ async function cartPage(page: Page, device: 'desktop' | 'mobile', width: number,
 }
 
 /**
- * The first step of checkout, with the item already in the cart. We never type anything: no email, no
- * address, so no abandoned checkout is created and no recovery email is sent. Bot checks are reported, never guessed.
+ * The first step of checkout, with the item already in the cart. Never an email, phone or name, so no
+ * abandoned checkout is created and no recovery email is sent: only a public test address, through the
+ * allowlist in checkoutSafety.ts (revealShipping). Order and payment requests are aborted (guardOrders).
+ * Never click a button here. Bot checks are reported, never guessed.
  */
 async function checkoutStep(page: Page, device: 'desktop' | 'mobile', width: number, height: number, max: number, entry?: string, country?: string, fill = true): Promise<{ tiles: Tile[]; note?: string; text?: string; shippingNote?: string }> {
   const origin = entry ? new URL(entry).origin : new URL(page.url()).origin
+  await guardOrders(page)
   // Shopify's checkout refuses obvious automation: look like the browser we are
   await page
     .evaluateOnNewDocument(() => {
@@ -2836,7 +2868,11 @@ const TEST_ADDRESS: Record<string, { address1: string; zip: string; city: string
  * and the shipping cost. Returns a note when the methods did not appear.
  */
 async function revealShipping(page: Page, country?: string): Promise<string | undefined> {
-  const sel = await page.$('select[name="countryCode"]')
+  // only allowlisted fields, read from the element itself (checkoutSafety.ts)
+  const allowed = (el: { evaluate: Function } | null) =>
+    el ? (el.evaluate((e: Element) => ({ name: e.getAttribute('name'), type: e.getAttribute('type'), autocomplete: e.getAttribute('autocomplete') })) as Promise<{ name: string | null; type: string | null; autocomplete: string | null }>).then(isSafeCheckoutField).catch(() => false) : Promise.resolve(false)
+  const found = await page.$('select[name="countryCode"]')
+  const sel = (await allowed(found)) ? found : null
   let code = country && TEST_ADDRESS[country] ? country : undefined
   if (sel) {
     const current = await sel.evaluate((e) => (e as HTMLSelectElement).value).catch(() => '')
@@ -2851,16 +2887,16 @@ async function revealShipping(page: Page, country?: string): Promise<string | un
   if (!a) return `no test address for this country (${country || 'unknown'})`
   const type = async (name: string, value: string) => {
     const el = await page.$(`input[name="${name}"]`)
-    if (!el) return false
+    if (!el || !(await allowed(el))) return false
     await el.click({ clickCount: 3 }).catch(() => {})
     await el.type(value, { delay: 15 }).catch(() => {})
     await page.keyboard.press('Escape').catch(() => {}) // close the address suggestions
     return true
   }
-  if (!(await type('address1', a.address1))) return 'address field not found'
+  if (!(await type('address1', a.address1))) return 'address field not found or not allowed'
   await type('postalCode', a.zip)
   await type('city', a.city)
-  if (a.zone) await page.select('select[name="zone"]', a.zone).catch(() => [])
+  if (a.zone && (await allowed(await page.$('select[name="zone"]')))) await page.select('select[name="zone"]', a.zone).catch(() => [])
   await page.mouse.click(5, 5).catch(() => {}) // blur, so Shopify fetches the rates
   // wait for the shipping methods to replace "Enter your shipping address..."
   const shown = await page
