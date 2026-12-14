@@ -13,6 +13,7 @@ import { launchPuppeteerBrowser, type LaunchedBrowser } from '@/lib/puppeteer/la
 import { detectPageTypeFromUrl, type UrlPageType } from '@/lib/conversionCheckpoints/pageType'
 import { isOrderOrPaymentRequest, isSafeCheckoutField, isSafeProductField, minQuantity, pickAgeYes } from './checkoutSafety'
 import { addNote } from './captureGaps'
+import { retryOnce, settleBy } from './deadline'
 
 /** Pages whose request listener already aborts order and payment requests (one listener per page:
  *  with interception on, a second listener answering the same request throws). */
@@ -3002,32 +3003,46 @@ async function revealShipping(page: Page, country?: string): Promise<string | un
   return shown ? undefined : 'shipping methods did not appear for the test address'
 }
 
-async function remoteCheckout(origin: string, items: string[], country?: string): Promise<RemoteCheckout> {
+/** `done` is filled as each device finishes, so the caller's time limit keeps desktop when mobile is late. */
+async function remoteCheckout(origin: string, items: string[], country?: string, done: RemoteCheckout = { mobile: [] }): Promise<RemoteCheckout> {
   const key = process.env.BROWSERBASE_API_KEY
   const projectId = process.env.BROWSERBASE_PROJECT_ID
   if (!key || !projectId) return { mobile: [] }
   if (!items.length) return { desktop: { tiles: [], note: 'cart empty, checkout not opened' }, mobile: [] }
+  // a slow session must not eat the whole checkout budget: 20 s to create, 20 s to connect, one retry on a 5xx
   const open = (body: object) =>
-    fetch('https://api.browserbase.com/v1/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-BB-API-Key': key }, body: JSON.stringify(body) }).catch(() => null)
-  // proxies and captcha solving are paid features: on a plan without them (402), take a plain session
-  let res = await open({ projectId, proxies: true, browserSettings: { solveCaptchas: true } })
-  if (res && res.status === 402) res = await open({ projectId })
-  const session = res && res.ok ? ((await res.json()) as { id: string; connectUrl: string }) : null
-  if (!session?.connectUrl) return { desktop: { tiles: [], note: `remote browser unavailable (${res?.status ?? 'no response'})` }, mobile: [] }
-  const browser = await puppeteer.connect({ browserWSEndpoint: session.connectUrl }).catch(() => null)
-  if (!browser) return { desktop: { tiles: [], note: 'remote browser did not connect' }, mobile: [] }
+    fetch('https://api.browserbase.com/v1/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-BB-API-Key': key }, body: JSON.stringify(body), signal: AbortSignal.timeout(20000) }).catch(() => null)
+  const create = async () => {
+    // proxies and captcha solving are paid features: on a plan without them (402), take a plain session
+    let res = await open({ projectId, proxies: true, browserSettings: { solveCaptchas: true } })
+    if (res && res.status === 402) res = await open({ projectId })
+    const session = res && res.ok ? ((await res.json().catch(() => null)) as { id: string; connectUrl: string } | null) : null
+    return { status: res?.status, session }
+  }
+  const made = await retryOnce(create, (r) => !r.session?.connectUrl && (!r.status || r.status >= 500))
+  const session = made.session
+  if (!session?.connectUrl) return { desktop: { tiles: [], note: `remote browser unavailable (${made.status ?? 'no response'})` }, mobile: [] }
+  const connecting = puppeteer.connect({ browserWSEndpoint: session.connectUrl })
+  const browser = await settleBy(connecting, 20000, () => null)
+  if (!browser) {
+    // a connection that lands after the cap would hold a paid session open: close it when it arrives
+    void connecting.then((b) => b.close()).catch(() => {})
+    return { desktop: { tiles: [], note: 'remote browser did not connect' }, mobile: [] }
+  }
   try {
     const desk = (await browser.pages())[0] || (await browser.newPage())
     await desk.setViewport({ width: DESKTOP.width, height: DESKTOP.height, deviceScaleFactor: 1 })
     const entry = `${origin}/cart/${items.join(',')}`
     await setMarket(desk, origin, country)
     const desktop = await checkoutStep(desk, 'desktop', DESKTOP.width, DESKTOP.height, 2, entry, country).catch(() => ({ tiles: [] as Tile[], note: 'checkout capture failed', text: undefined as string | undefined }))
+    done.desktop = desktop
     let mobile: Tile[] = []
     if (desktop.tiles.length) {
       const mob = await browser.newPage()
       await mob.setViewport({ width: MOBILE.width, height: MOBILE.height, isMobile: true, hasTouch: true, deviceScaleFactor: 1 })
       await mob.setUserAgent(MOBILE_UA)
       mobile = (await checkoutStep(mob, 'mobile', MOBILE.width, MOBILE.height, 2, entry, country, false).catch(() => ({ tiles: [] as Tile[] }))).tiles
+      done.mobile = mobile
     }
     return { desktop, mobile }
   } finally {
@@ -3438,13 +3453,14 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
       if (shop && variant) { remoteItems = [`${variant}:1`]; remoteOrigin = `https://${String(shop).toLowerCase()}` }
     }
     const remoteCountry = remoteItems ? await marketCountry(desktop) : undefined
+    // capped at 100 s so the scan fits the function's time limit; what finished by then is kept (desktop without mobile)
+    const remoteDone: RemoteCheckout = { mobile: [] }
     const remoteP: Promise<RemoteCheckout> | null = remoteItems
-      ? Promise.race([
-          remoteItems.length ? remoteCheckout(remoteOrigin, remoteItems, remoteCountry) : Promise.resolve<RemoteCheckout>({ desktop: { tiles: [], note: 'cart empty, checkout not opened' }, mobile: [] }),
-          new Promise<RemoteCheckout>((r) => setTimeout(() => r({ desktop: { tiles: [], note: 'took too long' }, mobile: [] }), 100000)),
-        ])
-          .then((r) => (r.desktop?.note ? { ...r, desktop: { ...r.desktop, note: `remote browser: ${r.desktop.note}` } } : r))
-          .catch(() => ({ desktop: { tiles: [] as Tile[], note: 'remote checkout failed', text: undefined as string | undefined }, mobile: [] as Tile[] }))
+      ? settleBy(
+          remoteItems.length ? remoteCheckout(remoteOrigin, remoteItems, remoteCountry, remoteDone) : Promise.resolve<RemoteCheckout>({ desktop: { tiles: [], note: 'cart empty, checkout not opened' }, mobile: [] }),
+          100000,
+          () => (remoteDone.desktop?.tiles.length ? { desktop: remoteDone.desktop, mobile: [...remoteDone.mobile] } : { desktop: { tiles: [], note: remoteDone.desktop?.note || 'took too long' }, mobile: [] }),
+        ).then((r) => (r.desktop?.note ? { ...r, desktop: { ...r.desktop, note: `remote browser: ${r.desktop.note}` } } : r))
       : null
     let desktopCheckout: { tiles: Tile[]; note?: string; text?: string; shippingNote?: string } | undefined = remoteP
       ? undefined
