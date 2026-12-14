@@ -14,6 +14,7 @@ import { noStoreFetch } from '@/lib/supabaseFetch'
 import type { Evidence, Tile } from '@/lib/scanV2/capture'
 import type { V2Row } from '@/lib/scanV2'
 import type { ScanRule } from '@/lib/conversionCheckpoints/getCheckpointRules'
+import { labelPath } from '@/lib/lab/labelling'
 
 /** Which part of the evidence each saved image is, so it can be rebuilt for a re-judge. */
 type ImageRole = 'desktop' | 'mobile' | 'tab' | 'gallery' | 'mobileMenu' | 'cartHeader' | 'emptyCart' | 'cartView' | 'cartPage' | 'mobileCartView' | 'mobileCartPage' | 'checkout' | 'mobileCheckout'
@@ -456,3 +457,23 @@ export async function getSuggestions(id: string): Promise<Record<string, LabSugg
 export async function saveSuggestions(id: string, data: Record<string, LabSuggestion>) {
   await writeVersion(await bucket(), `suggestions/${safeId(id)}`, data)
 }
+
+// Calibration (lib/lab/labelling.ts): a second labeller's blind labels for a scan, kept apart from Louis's
+// (labels/<scan>) so they never change his labels or the accuracy table.
+export type CalibLabels = { labels: Record<string, LabLabel>; notes: Record<string, string> }
+
+export async function getCalib(name: string, scanId: string): Promise<CalibLabels> {
+  return (await readLatest<CalibLabels>(labelPath(safeId(scanId), safeId(name)))) || { labels: {}, notes: {} }
+}
+
+export async function saveCalib(name: string, scanId: string, data: CalibLabels) {
+  await writeVersion(await bucket(), labelPath(safeId(scanId), safeId(name)), data)
+}
+
+/** Scans a labeller has calibration labels for. */
+export async function listCalibScans(name: string): Promise<string[]> {
+  const { data, error } = await (await bucket()).list(`calib/${safeId(name)}`, { limit: 1000 })
+  if (error) throw error
+  return (data || []).filter((d) => d.name && !d.name.endsWith('.json')).map((d) => d.name)
+}
+

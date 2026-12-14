@@ -214,6 +214,7 @@ export default function LabHome() {
             </button>
             <Link href={`/lab/disputes${q}`} className="cxo-btn cxo-btn-ghost">Disputes →</Link>
             <Link href={`/lab/unsure${q}`} className="cxo-btn cxo-btn-ghost">Unsure →</Link>
+            <Link href={`/lab/calibration${q}`} className="cxo-btn cxo-btn-ghost">Calibration →</Link>
             {/* accuracy, verdict and written lessons onto every checkpoint in Airtable (also runs daily) */}
             <button type="button" className="cxo-btn cxo-btn-ghost" disabled={rejudge.busy} onClick={async () => {
               setRejudge({ busy: true, note: 'Writing the lab numbers and lessons to Airtable…' })

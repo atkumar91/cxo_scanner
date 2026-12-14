@@ -2,7 +2,8 @@
 // or { labels, notes } with a short note per checkpoint.
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
-import { getTestScan, labAllowed, saveLabels, saveModes, saveNotes } from '@/lib/lab/store'
+import { getTestScan, labAllowed, saveCalib, saveLabels, saveModes, saveNotes } from '@/lib/lab/store'
+import { validLabeller } from '@/lib/lab/labelling'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
@@ -20,6 +21,14 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
     if (!scan) return NextResponse.json({ error: 'Scan not found' }, { status: 404 })
     const known = new Set(scan.checkpoints.map((c) => c.id))
     const clean = Object.fromEntries(Object.entries(body.labels).filter(([k]) => known.has(k)))
+    // ?as=<name>: calibration labels, saved apart; Louis's labels, notes and modes are never touched
+    const asParam = req.nextUrl.searchParams.get('as')
+    if (asParam !== null) {
+      const as = validLabeller(asParam)
+      if (!as) return NextResponse.json({ error: 'as must be 1 to 20 letters or digits' }, { status: 400 })
+      await saveCalib(as, scan.id, { labels: clean, notes: Object.fromEntries(Object.entries(body.notes || {}).filter(([k, v]) => known.has(k) && v.trim())) })
+      return NextResponse.json({ ok: true, labelled: Object.keys(clean).length, as })
+    }
     await saveLabels(scan.id, clean)
     if (body.notes) await saveNotes(scan.id, Object.fromEntries(Object.entries(body.notes).filter(([k, v]) => known.has(k) && v.trim())))
     if (body.modes) await saveModes(scan.id, Object.fromEntries(Object.entries(body.modes).filter(([k]) => known.has(k) && clean[k])))

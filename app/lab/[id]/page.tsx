@@ -9,7 +9,11 @@
 import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ExampleCrop } from './ExampleCrop'
-import { canSaveUnsure, focusTiles, keyAction } from '@/lib/lab/labelling'
+import { canSaveUnsure, focusTiles, keyAction, validLabeller } from '@/lib/lab/labelling'
+
+/** ?as=<name>: a second labeller calibrating against Louis (their own labels, always blind). */
+const calibratingAs = () => (typeof window === 'undefined' ? null : validLabeller(new URLSearchParams(window.location.search).get('as')))
+const asParam = () => { const a = calibratingAs(); return a ? `&as=${a}` : '' }
 import { api } from '@/lib/base'
 
 type Label = 'pass' | 'fail' | 'na' | 'skip'
@@ -86,7 +90,8 @@ export default function LabScan({ params }: { params: { id: string } }) {
     (reveal: boolean, k: string, keepLabels = false) => {
       const qs = new URLSearchParams()
       if (k) qs.set('key', k)
-      if (reveal) qs.set('reveal', '1')
+      if (reveal && !calibratingAs()) qs.set('reveal', '1')
+      if (calibratingAs()) qs.set('as', calibratingAs()!)
       return fetch(api(`/lab/scans/${params.id}?${qs}`))
         .then(async (r) => (r.ok ? r.json() : Promise.reject(new Error((await r.json().catch(() => ({})))?.error || String(r.status)))))
         .then((raw: Scan) => {
@@ -120,8 +125,8 @@ export default function LabScan({ params }: { params: { id: string } }) {
   useEffect(() => {
     const q = new URLSearchParams(window.location.search)
     const k = q.get('key') || ''
-    const c = q.get('compare') === '1'
-    let m: LabelMode = q.get('mode') === 'blind' ? 'blind' : 'review'
+    const c = q.get('compare') === '1' && !calibratingAs()
+    let m: LabelMode = q.get('mode') === 'blind' || calibratingAs() ? 'blind' : 'review'
     if (!q.get('mode')) {
       try {
         if (localStorage.getItem('lab-mode') === 'blind') m = 'blind'
@@ -172,7 +177,7 @@ export default function LabScan({ params }: { params: { id: string } }) {
       window.clearTimeout(saveTimer.current)
       setSaved('saving')
       saveTimer.current = window.setTimeout(() => {
-        fetch(api(`/lab/labels/${params.id}${key ? `?key=${encodeURIComponent(key)}` : ''}`), {
+        fetch(api(`/lab/labels/${params.id}?${key ? `key=${encodeURIComponent(key)}` : ''}${asParam()}`), {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ labels: next, notes: nextNotes, modes: nextModes }),
@@ -194,7 +199,8 @@ export default function LabScan({ params }: { params: { id: string } }) {
       setDisagree(false)
       if (queue && cp.id === queue.cp) {
         setSaved('saving')
-        const qk = key ? `?key=${encodeURIComponent(key)}` : ''
+        // calibration (?as=) saves the second labeller's set, never Louis's
+        const qk = `?${key ? `key=${encodeURIComponent(key)}` : ''}${asParam()}`
         fetch(api(`/lab/labels/${params.id}${qk}`), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ labels: next, notes, modes: nextModes }) })
           .then(async (r) => {
             if (!r.ok) throw new Error(String(r.status))
@@ -203,7 +209,7 @@ export default function LabScan({ params }: { params: { id: string } }) {
             if (key) qs.set('key', key)
             const d = await fetch(api(`/lab/queue?${qs}`)).then((x) => x.json())
             const nextScan = (d.scans as { id: string; label: string | null }[]).find((x) => !x.label && x.id !== params.id)
-            window.location.href = nextScan ? `/scan/lab/${nextScan.id}?cp=${queue.cp}&queue=1${key ? `&key=${encodeURIComponent(key)}` : ''}` : `/scan/lab/queue${key ? `?key=${encodeURIComponent(key)}` : ''}`
+            window.location.href = nextScan ? `/scan/lab/${nextScan.id}?cp=${queue.cp}&queue=1${key ? `&key=${encodeURIComponent(key)}` : ''}${asParam()}` : `/scan/lab/queue${key ? `?key=${encodeURIComponent(key)}` : ''}`
           })
           .catch(() => setSaved('error'))
         return
@@ -334,7 +340,10 @@ export default function LabScan({ params }: { params: { id: string } }) {
         >
           Delete
         </button>
-        {!compare && (
+        {calibratingAs() && (
+          <span className="rounded-[var(--radius-pill)] bg-[var(--result-pass-bg)] px-3 py-1 text-[13px] font-semibold text-[var(--result-pass-fg)]">Calibration labels as {calibratingAs()}: Louis&apos;s labels are not changed</span>
+        )}
+        {!compare && !calibratingAs() && (
           <div role="group" aria-label="Labelling mode" className="inline-flex gap-0.5 rounded-[var(--radius-pill)] bg-[var(--surface-muted)] p-[3px]">
             {(['review', 'blind'] as const).map((m) => (
               <button key={m} type="button" aria-pressed={mode === m} onClick={() => switchMode(m)} className={`rounded-[var(--radius-pill)] px-3 py-1 text-[13px] font-semibold ${mode === m ? 'bg-[var(--surface)] text-[var(--text)] shadow-[var(--shadow-xs)]' : 'text-[var(--text-muted)]'}`}>
@@ -356,7 +365,7 @@ export default function LabScan({ params }: { params: { id: string } }) {
           </button>
         )}
         {compare && second && second !== 'running' && <span className="text-xs text-[var(--text-muted)]">{second}</span>}
-        {compare ? (
+        {calibratingAs() ? null : compare ? (
           <button type="button" className="cxo-btn cxo-btn-ghost" onClick={() => setCompare(false)}>Back to labelling</button>
         ) : (
           <button type="button" className="cxo-btn cxo-btn-primary" onClick={openCompare}>

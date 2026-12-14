@@ -1,6 +1,7 @@
 // One test scan for labelling. The scanner's answers stay hidden until ?reveal=1, so labels are blind.
 import { NextRequest, NextResponse } from 'next/server'
-import { deleteTestScan, loadEvidence, getHiddenText, getLabels, getModes, getNotes, isBlindCheck, getTestScan, imageUrls, labAllowed, labelQueue, lastReadError } from '@/lib/lab/store'
+import { deleteTestScan, loadEvidence, getHiddenText, getLabels, getModes, getNotes, isBlindCheck, getTestScan, imageUrls, labAllowed, labelQueue, lastReadError, getCalib } from '@/lib/lab/store'
+import { validLabeller } from '@/lib/lab/labelling'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
@@ -10,8 +11,13 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
   try {
     const scan = await getTestScan(params.id)
     if (!scan) return NextResponse.json({ error: 'Scan not found', detail: lastReadError }, { status: 404 })
-    const [labels, notes, urls, hiddenText, modes] = await Promise.all([getLabels(scan.id), getNotes(scan.id), imageUrls(scan), getHiddenText(scan.id), getModes(scan.id)])
-    const reveal = req.nextUrl.searchParams.get('reveal') === '1'
+    // ?as=<name>: a second labeller calibrating against Louis: their own labels, blind (never the AI's answers)
+    const asParam = req.nextUrl.searchParams.get('as')
+    const as = asParam === null ? null : validLabeller(asParam)
+    if (asParam !== null && !as) return NextResponse.json({ error: 'as must be 1 to 20 letters or digits' }, { status: 400 })
+    const calib = as ? await getCalib(as, scan.id) : null
+    const [labels, notes, urls, hiddenText, modes] = await Promise.all([calib ? calib.labels : getLabels(scan.id), calib ? calib.notes : getNotes(scan.id), imageUrls(scan), getHiddenText(scan.id), calib ? {} : getModes(scan.id)])
+    const reveal = !as && req.nextUrl.searchParams.get('reveal') === '1'
     // ?facts=1 (with reveal): the measured page facts, to check a measurement
     if (reveal && req.nextUrl.searchParams.get('facts') === '1') {
       const ev = await loadEvidence(scan)
