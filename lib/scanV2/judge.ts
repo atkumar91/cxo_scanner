@@ -4,6 +4,7 @@
 import { OpenRouter } from '@openrouter/sdk'
 import type { Evidence } from './capture'
 import type { ScanRule } from '@/lib/conversionCheckpoints/getCheckpointRules'
+import { exampleBlocks, withExamples, type JudgeExample } from './examples'
 import { detectPageTypeFromUrl, type UrlPageType } from '@/lib/conversionCheckpoints/pageType'
 
 // A checkpoint with CXO studio's definitions, straight from Airtable (getCheckpointRules.ts).
@@ -280,13 +281,15 @@ export function estimateCost(model: string, inTok: number, outTok: number): numb
   return p ? (inTok * p[0] + outTok * p[1]) / 1e6 : 0
 }
 
-async function judgeGroup(client: OpenRouter, ev: Evidence, group: Rule[], shared: { text: string; imgs: ReturnType<typeof images> }, usage?: Usage, model = V2_MODEL()): Promise<{ niche?: string; verdicts: Verdict[] }> {
+async function judgeGroup(client: OpenRouter, ev: Evidence, group: Rule[], shared: { text: string; imgs: ReturnType<typeof images> }, usage?: Usage, model = V2_MODEL(), examples?: Record<string, JudgeExample[]>): Promise<{ niche?: string; verdicts: Verdict[] }> {
   const list = group.map(describe).join('\n')
-  const content = [
+  // Louis's past corrections for these checkpoints, after the list (lib/scanV2/examples.ts); without any,
+  // the request is exactly what it was
+  const content = withExamples<{ type: 'text'; text: string } | { type: 'image_url'; imageUrl: { url: string } }>([
     { type: 'text' as const, text: shared.text },
     ...shared.imgs,
     { type: 'text' as const, text: `CHECKPOINTS TO JUDGE (${group.length}):\n${list}\n\nReply with the JSON object only.` },
-  ]
+  ], exampleBlocks(group, examples))
   let lastErr: unknown
   let current = model
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -363,7 +366,7 @@ function majorityNiche(answers: (string | undefined)[]): Niche {
   return best
 }
 
-export async function judge(ev: Evidence, rules: Rule[], apiKey: string, opts: { model?: string; verify?: boolean } = {}): Promise<{ niche: Niche; verdicts: Verdict[]; usage: Usage }> {
+export async function judge(ev: Evidence, rules: Rule[], apiKey: string, opts: { model?: string; verify?: boolean; examples?: Record<string, JudgeExample[]> } = {}): Promise<{ niche: Niche; verdicts: Verdict[]; usage: Usage }> {
   const model = opts.model || V2_MODEL()
   const client = new OpenRouter({ apiKey })
   const usage: Usage = { calls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 }
@@ -381,7 +384,7 @@ export async function judge(ev: Evidence, rules: Rule[], apiKey: string, opts: {
     const shared = { text: evidenceText(ev, sc), imgs: images(ev, sc, dev) }
     for (let i = 0; i < list.length; i += GROUP_SIZE) jobs.push({ group: list.slice(i, i + GROUP_SIZE), shared })
   }
-  const out = await Promise.all(jobs.map((j) => judgeGroup(client, ev, j.group, j.shared, usage, model)))
+  const out = await Promise.all(jobs.map((j) => judgeGroup(client, ev, j.group, j.shared, usage, model, opts.examples)))
   const verdicts = out.flatMap((o) => o.verdicts)
   // checkpoints the model skipped get one more try, together
   // checkpoints the model skipped get one more try, each with ITS OWN part of the page: a skipped checkout
@@ -396,7 +399,7 @@ export async function judge(ev: Evidence, rules: Rule[], apiKey: string, opts: {
     const retried = await Promise.all(
       Array.from(again).map(([k, list]) => {
         const [sc, dev] = k.split('|') as [Scope, DeviceKey]
-        return judgeGroup(client, ev, list, { text: evidenceText(ev, sc), imgs: images(ev, sc, dev) }, usage, model)
+        return judgeGroup(client, ev, list, { text: evidenceText(ev, sc), imgs: images(ev, sc, dev) }, usage, model, opts.examples)
       }),
     )
     const retry = new Map(retried.flatMap((o) => o.verdicts).map((v) => [v.id, v]))

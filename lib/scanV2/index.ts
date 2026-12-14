@@ -8,6 +8,7 @@ import { captureEvidence, PageCheckError, type Evidence, type Tile } from './cap
 import { judge, V2_MODEL, REFEREE_MODEL, type Niche, type Rule, type Verdict } from './judge'
 import { recall, remember } from './memory'
 import { MEASURED } from './measured'
+import { loadJudgeExamples } from '@/lib/lab/teach'
 
 export { PageCheckError }
 
@@ -183,7 +184,8 @@ export async function judgeEvidence(ev: Evidence, rules: Rule[], apiKey: string,
   // (scans only: the lab's re-judge must judge fresh to measure stability)
   const recalled = opts.memory ? await recall(ev, aiRules) : { verdicts: new Map<string, Verdict>(), niche: undefined }
   const freshRules = aiRules.filter((r) => !recalled.verdicts.has(r.id))
-  const fresh = freshRules.length ? await judge(ev, freshRules, apiKey) : { niche: recalled.niche as Niche, verdicts: [] as Verdict[], usage: { calls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 } }
+  // Louis's past corrections, for checkpoints where a measurement showed they help (lib/lab/teach.ts)
+  const fresh = freshRules.length ? await judge(ev, freshRules, apiKey, { examples: await loadJudgeExamples(freshRules) }) : { niche: recalled.niche as Niche, verdicts: [] as Verdict[], usage: { calls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 } }
   const niche = (recalled.verdicts.size && recalled.niche) || fresh.niche
   const verdicts = [...fresh.verdicts, ...Array.from(recalled.verdicts.values())]
   const usage = fresh.usage

@@ -70,3 +70,17 @@ test('examples turn on only under 90% and only when the score goes up', () => {
 test('a measurement makes two calls per scan', () => {
   assert.equal(estimateCalls(12), 24)
 })
+
+import { exampleBlocks } from '../lib/scanV2/examples.ts'
+
+test('example blocks: header, then each example\'s words and picture, for the group\'s checkpoints only', () => {
+  const group = [{ id: 'rec1', title: 'Reviews' }, { id: 'rec2' }]
+  const examples = { rec1: [{ answer: 'fail', why: 'stars only', dataUrl: 'data:image/jpeg;base64,AA' }], rec9: [{ answer: 'pass', why: 'x', dataUrl: 'data:,' }] }
+  assert.deepEqual(exampleBlocks(group, examples), [
+    { type: 'text', text: EXAMPLES_HEADER },
+    { type: 'text', text: '[example for rec1 "Reviews": correct answer FAIL, because stars only]' },
+    { type: 'image_url', imageUrl: { url: 'data:image/jpeg;base64,AA' } },
+  ])
+  assert.deepEqual(exampleBlocks(group, {}), [])
+  assert.deepEqual(exampleBlocks(group, undefined), [])
+})

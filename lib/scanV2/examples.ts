@@ -81,3 +81,18 @@ export function shouldActivate(m: { before: Rate; after: Rate } | undefined, tar
 export function estimateCalls(scans: number): number {
   return scans * 2
 }
+
+export type JudgeExample = { answer: string; why: string; dataUrl: string }
+type Block = { type: 'text'; text: string } | { type: 'image_url'; imageUrl: { url: string } }
+
+/** The examples part of a judge request for one group of checkpoints: [] when none of them has examples. */
+export function exampleBlocks(group: { id: string; title?: string }[], examples: Record<string, JudgeExample[]> | undefined): Block[] {
+  if (!examples) return []
+  const out: Block[] = []
+  for (const r of group)
+    for (const ex of (examples[r.id] || []).slice(0, MAX_EXAMPLES)) {
+      out.push({ type: 'text', text: exampleText(r, ex) })
+      out.push({ type: 'image_url', imageUrl: { url: ex.dataUrl } })
+    }
+  return out.length ? [{ type: 'text', text: EXAMPLES_HEADER }, ...out] : []
+}
