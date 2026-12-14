@@ -8,7 +8,7 @@ Read this, then the plan. Everything below is also in git except the local progr
 
 ## 0. Quick start for the next session
 
-1. `git fetch && git switch feat/looks-wrong-flags && npm ci && npm test && npx tsc --noEmit` (24 tests, clean).
+1. `git fetch && git switch feat/looks-wrong-flags && npm ci && npm test && npx tsc --noEmit` (26 tests, clean).
 2. Read §4 (decisions and the two hard rules: **no token spend and no writes to shared data without asking**).
 3. What's left is §6 (end-to-end check on the preview) and the open items in §8. Nothing else is half-built.
 4. The sibling branch `feat/cart-checkout-updates` has its own handoff:
@@ -17,7 +17,7 @@ Read this, then the plan. Everything below is also in git except the local progr
 ## 1. Status in one paragraph
 
 All 7 plan tasks are built, committed and **pushed** (Vercel preview built successfully, §12), a fresh reviewer
-checked the whole branch, and its Critical and Important findings are fixed with tests, and so are 3 findings of the automated security review of the push (§13). 24 unit tests pass, `npx tsc --noEmit` is clean. **No tokens were
+checked the whole branch, and its Critical and Important findings are fixed with tests, and so are 3 findings of the automated security review of the push (§13). 26 unit tests pass, `npx tsc --noEmit` is clean. **No tokens were
 spent and nothing was written to shared data**: every check used unit tests and the routes' refusal paths. The
 ticket's "Done when" (a flag from the results page shows in the lab within a minute, and Louis's decision changes
 the accuracy table) is **not yet proven end to end**, because that needs a real scan and writes to the shared lab
@@ -38,7 +38,7 @@ bucket (§6).
 | Lab Flags page + APIs | `app/lab/flags/page.tsx`, `app/api/lab/flags/route.ts`, `…/images/route.ts`, `…/decide/route.ts` |
 | Flags 30d on the lab list | `app/api/lab/scans/route.ts` (`flags30`), `app/lab/page.tsx` |
 | Lab-save change (review fix) | `app/api/scan/route.ts` (`labSourceFor` with `jobId`) |
-| Tests | `tests/flagRules.test.mjs` (24 tests) |
+| Tests | `tests/flagRules.test.mjs` (26 tests) |
 | Docs updated | `docs/how-it-works.md` (§3, §7), `docs/checkpoints-and-testing.md`, `knowledge/CHANGELOG.md` (14 Dec entry) |
 
 Commits (newest first): `e7dc0d9` review fixes · `811847f` docs · `5c4ab06` Flags 30d · `f6eebdc` decide ·
@@ -200,8 +200,14 @@ Local environment (`.env.local`, git-ignored) and its history:
 - The customer's comment is no longer copied into the lab's decision notes (they feed the AI rule rewrites:
   untrusted text there was a prompt-injection path). The default note is `customer flag`.
 - `POST /scan/api/scan/job` refuses `scanId`s starting with `report_` (paid-report jobs are server-made; their
-  ids decide where flags land). Tests: 24 pass.
-- Still possible by design: anyone who knows a scan's id can flag it (comment only; answers stay the server's).
+  ids decide where flags land).
+- Second review round (`c59c3d0`): a browser-chosen `scanId` with a test email became a lab id as is, so a flag
+  could land on another scan's lab copy. Now the lab scan's `scanRef` (the job scan id `/api/scan` saved it for)
+  must equal the job's `scan_id`; else 404. Residual: lab scans saved before `scanRef` existed (old test scans
+  only) can't be checked; the worst case there is a comment on one of Louis's own test scans.
+- Still possible by design: a visitor can flag their **own** scan with any comment (answers stay the server's).
+- The `test` source is still decided by the email on the job (a self-declared `+test` address), as the rest of
+  the scanner does (`isTestEmail`): it only changes which lab tab a scan goes to.
 
 
 - **Cron routes trust a header anyone can send** (`x-vercel-cron: 1`): `app/api/followups/run/route.ts`

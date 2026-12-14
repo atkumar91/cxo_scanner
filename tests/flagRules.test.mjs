@@ -254,3 +254,19 @@ test('only http(s) links are kept', () => {
   assert.equal(safeHttpUrl('data:text/html,x'), '')
   assert.equal(safeHttpUrl('not a url'), '')
 })
+
+test('a job cannot point its flag at another scan\'s lab copy', async () => {
+  // a visitor's job with a test email and scanId 'free-abc' maps to lab id 'free-abc', which belongs to another scan
+  const spoof = { id: 'j9', scan_id: 'free-abc', email: 'x+test@cxo.studio', url: 'https://s.com', status: 'done', snapshot: { results: [row] } }
+  const victim = { id: 'free-abc', scanRef: 'abc', url: 'https://other.com/products/x', checkpoints: [{ id: row.ruleId, title: 'T' }], answers: [{ id: row.ruleId, answer: 'fail', reason: 'r' }] }
+  const { deps, saved } = fakes2([spoof], [victim])
+  assert.equal((await recordFlagWith(deps, { jobId: 'j9', checkpoint: row.ruleId, where: 'results' })).status, 404)
+  assert.equal(saved.length, 0)
+})
+
+test('the lab copy made for this job is accepted', async () => {
+  const mine = { ...labScan(), scanRef: 'scan-1' }
+  const { deps, saved } = fakes2([freeJob], [mine])
+  assert.deepEqual(await recordFlagWith(deps, { jobId: 'j1', checkpoint: row.ruleId, where: 'results' }), { ok: true })
+  assert.equal(saved.length, 1)
+})

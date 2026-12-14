@@ -134,7 +134,7 @@ export type FlagDeps = {
   saveFlag: (f: LabFlag) => Promise<void>
   isTestEmail: (email: string | null | undefined) => boolean
   /** the lab scan /api/scan saved: the server's own copy of the answers and the page URL */
-  getLabScan: (labId: string) => Promise<{ id: string; url: string; checkpoints: { id: string; title?: string }[]; answers: { id: string; answer: string; reason?: string }[] } | null>
+  getLabScan: (labId: string) => Promise<{ id: string; scanRef?: string; url: string; checkpoints: { id: string; title?: string }[]; answers: { id: string; answer: string; reason?: string }[] } | null>
   now: () => string
 }
 
@@ -177,6 +177,10 @@ export async function recordFlagWith(deps: FlagDeps, input: { jobId: string; che
   const scan = await deps.getLabScan(labId)
   const saved = scan?.answers.find((a) => a.id === input.checkpoint)
   if (!scan || !saved) return { status: 404, error: 'This scan is not in the lab' }
+  // the lab copy must be the one /api/scan made for this job: a browser-chosen scanId (with a test email it
+  // becomes the lab id as is) must not reach another scan's copy. Lab scans saved before scanRef existed
+  // (old test scans) can't be checked.
+  if (scan.scanRef && scan.scanRef !== job.scan_id) return { status: 404, error: 'This scan is not in the lab' }
   const title = scan.checkpoints.find((c) => c.id === input.checkpoint)?.title || row.ruleTitle
   const next = flagFromRow({ ruleId: input.checkpoint, ruleTitle: title, status: saved.answer, reason: saved.reason }, { labId, url: safeHttpUrl(scan.url), source, where: input.where, comment: input.comment || '', now: deps.now() })
   await deps.saveFlag(mergeFlag(await deps.getFlag(labId, input.checkpoint), next))
