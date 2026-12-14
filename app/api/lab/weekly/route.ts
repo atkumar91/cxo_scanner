@@ -5,7 +5,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { fetchAllRecordsForFormula, getConversionCheckpointRules, getListRecordsBaseUrl } from '@/lib/conversionCheckpoints/getCheckpointRules'
 import { cronOrLab } from '@/lib/lab/cronAuth'
 import { loadAllLabScans, scoreboard } from '@/lib/lab/scoreboard'
-import { weeklyReport } from '@/lib/lab/weekly'
+import { weeklyReport, withLiveStatus } from '@/lib/lab/weekly'
+import { verdictOf } from '@/lib/lab/verdict'
 import { PROMOTE_TOKEN_DAYS, signPromoteToken } from '@/lib/lab/promoteToken'
 import { sendEmail } from '@/lib/email/send'
 import { ALERT_TO } from '@/lib/scanJobs/alertCore'
@@ -31,11 +32,13 @@ export async function GET(req: NextRequest) {
     const [scans, rules, off] = await Promise.all([loadAllLabScans(), getConversionCheckpointRules(), countOff()])
     const statusOf = (rec: { fields?: Record<string, unknown> }) => String(rec.fields?.['Scanner status'] || '')
     const records = rules.ok ? rules.records : []
+    // today's status from Airtable, not the one saved with old scans (lib/lab/scoreboard.ts keeps that)
+    const statusById = new Map(records.map((r) => [r.id, statusOf(r)] as const).filter(([, st]) => st === 'Live' || st === 'Draft'))
     const now = new Date()
     const exp = now.getTime() + PROMOTE_TOKEN_DAYS * 86_400_000
     const report = weeklyReport({
-      rows: scoreboard(scans).rows,
-      totals: { live: records.filter((r) => statusOf(r) === 'Live').length, draft: records.filter((r) => statusOf(r) === 'Draft').length, off },
+      rows: rules.ok ? withLiveStatus(scoreboard(scans).rows, statusById, verdictOf) : scoreboard(scans).rows,
+      totals: rules.ok ? { live: records.filter((r) => statusOf(r) === 'Live').length, draft: records.filter((r) => statusOf(r) === 'Draft').length, off } : { live: null, draft: null, off },
       flags: null, // the flags feature (branch feat/looks-wrong-flags) adds them: flagCounts(listFlags(), now, 7)
       promoteLink: (row) => {
         const t = signPromoteToken(row.id, exp, process.env.LAB_KEY)

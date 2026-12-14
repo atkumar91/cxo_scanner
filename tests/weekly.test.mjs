@@ -59,3 +59,16 @@ test('titles are escaped in the HTML', () => {
   assert.ok(r.html.includes('A &lt;b&gt;&amp;&lt;/b&gt;'))
   assert.ok(!r.html.includes('<b>&</b>'))
 })
+
+import { withLiveStatus } from '../lib/lab/weekly.ts'
+
+test('rows take today\'s Airtable status, verdicts recomputed, Off or archived dropped', () => {
+  const verdict = (r) => (r.status === 'Live' ? (r.agree / r.labelled < 0.9 ? 'demote' : 'live') : r.agree / r.labelled >= 0.9 ? 'ready' : 'testing')
+  const rows = [row('a', 'ready', 9, 10, { status: 'Draft' }), row('b', 'live', 7, 10, { status: 'Draft' }), row('c', 'ready', 10, 10, { status: 'Draft' })]
+  const out = withLiveStatus(rows, new Map([['a', 'Live'], ['b', 'Live']]), verdict)
+  assert.deepEqual(out.map((r) => [r.id, r.status, r.verdict]), [['a', 'Live', 'live'], ['b', 'Live', 'demote']])
+})
+
+test('totals that could not be read show as ?', () => {
+  assert.ok(weeklyReport(base({ totals: { live: null, draft: null, off: null } })).text.includes('Live ? · Draft ? · Off ?'))
+})

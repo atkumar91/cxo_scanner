@@ -30,6 +30,8 @@ export async function GET(req: NextRequest) {
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
+// the email card's GET reads every lab scan for the checkpoint's numbers, like /api/lab/scans
+export const maxDuration = 120
 
 const ACTIONS: Record<string, Record<string, unknown>> = {
   live: { 'Scanner status': 'Live' },

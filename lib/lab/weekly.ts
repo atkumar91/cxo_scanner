@@ -6,7 +6,8 @@ export type WeeklyRow = { id: string; title: string; status?: string; labelled: 
 export type WeeklyFlag = { id: string; title: string; total: number; undecided: number }
 export type WeeklyInput = {
   rows: WeeklyRow[]
-  totals: { live: number; draft: number; off: number | null }
+  /** null: could not be read from Airtable (shown as ?) */
+  totals: { live: number | null; draft: number | null; off: number | null }
   /** null: flag counts not available (the flags feature isn't merged yet) */
   flags: WeeklyFlag[] | null
   promoteLink: (row: WeeklyRow) => string
@@ -19,6 +20,22 @@ const rate = (r: { agree: number; labelled: number }) => (r.labelled ? r.agree /
 const pct = (x: number) => `${Math.round(x * 100)}%`
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
 const line = (r: WeeklyRow) => `${r.title} — ${pct(rate(r))} on ${r.labelled} stores`
+
+/**
+ * The lab's rows carry the status from the scans they were judged in, which can be weeks old. The email uses
+ * today's Airtable status (Live or Draft) and recomputes the verdict with it; a checkpoint that is Off or archived
+ * now is left out (no Promote link for it).
+ */
+export function withLiveStatus<R extends WeeklyRow>(rows: R[], statusById: Map<string, string>, verdict: (r: R) => string): R[] {
+  const out: R[] = []
+  for (const r of rows) {
+    const status = statusById.get(r.id)
+    if (!status) continue
+    const next = { ...r, status }
+    out.push({ ...next, verdict: verdict(next) })
+  }
+  return out
+}
 
 /** Pooled agreement of Live checkpoints that have labels (Σ agree / Σ labelled). */
 export function liveAccuracy(rows: WeeklyRow[]): { rate: number | null; checkpoints: number } {
@@ -35,7 +52,7 @@ export function weeklyReport(input: WeeklyInput): { subject: string; text: strin
   const week = `${input.now.getUTCDate()} ${MONTHS[input.now.getUTCMonth()]}`
   const what = ready.length || demote.length ? `${ready.length} ready, ${demote.length} to demote` : 'nothing to promote or demote'
   const subject = `${input.test ? '[TEST] ' : ''}Scanner accuracy · week of ${week} · ${what}`
-  const totals = `Live ${input.totals.live} · Draft ${input.totals.draft} · Off ${input.totals.off ?? '?'}`
+  const totals = `Live ${input.totals.live ?? '?'} · Draft ${input.totals.draft ?? '?'} · Off ${input.totals.off ?? '?'}`
   const accLine = acc.rate === null ? 'Live accuracy: no Live checkpoint has labels yet.' : `Live accuracy: ${pct(acc.rate)} over ${acc.checkpoints} labelled Live checkpoints.`
   const flagLine = (f: WeeklyFlag) => `${f.title} — ${f.total} flag${f.total === 1 ? '' : 's'} (${f.undecided} undecided)`
   const noFlags = flags === null ? 'Flag counts start once the flags feature is merged.' : 'No flags this week.'
