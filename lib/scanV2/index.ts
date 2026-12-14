@@ -8,7 +8,7 @@ import { captureEvidence, PageCheckError, type Evidence, type Tile } from './cap
 import { judge, V2_MODEL, REFEREE_MODEL, type Niche, type Rule, type Verdict } from './judge'
 import { recall, remember } from './memory'
 import { MEASURED } from './measured'
-import { captureGaps, gapSentence } from './captureGaps'
+import { captureGaps, captureSummary, gapSentence } from './captureGaps'
 
 export { PageCheckError }
 
@@ -280,20 +280,10 @@ export async function runScanV2(url: string, rules: Rule[], apiKey: string, opts
   const diag = {
     facts: Object.keys(ev.facts).length,
     tiles: `${ev.desktopTiles.length}+${ev.mobileTiles.length}`,
-    cart: ev.cartTest,
+    ...captureSummary(ev),
     cartTile: !!ev.cartHeader,
-    cartKind: ev.cartKind,
     emptyCart: !!ev.emptyCart,
     cartImages: [ev.cartView, ...(ev.cartPage || []), ev.mobileCartView, ...(ev.mobileCartPage || [])].filter(Boolean).length,
-    cartView: !!ev.cartView,
-    mobileCartView: !!ev.mobileCartView,
-    cartPage: ev.cartPage?.length || 0,
-    mobileCartPage: ev.mobileCartPage?.length || 0,
-    checkout: ev.checkout?.length || 0,
-    mobileCheckout: ev.mobileCheckout?.length || 0,
-    checkoutNote: ev.checkoutNote,
-    checkoutShippingNote: ev.checkoutShippingNote,
-    captureGaps: captureGaps(ev),
     shopify: !!ev.isShopify,
     niche,
     textChars: ev.text.length,

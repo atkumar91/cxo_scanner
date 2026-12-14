@@ -47,6 +47,11 @@ devices, every failure with a reason).
 
 ## 3. Approaches considered
 
+**Update 2026-12-14 (owner decision):** approach 2 replaces approach 1, so audit runs cost no OpenRouter
+tokens. Built as `POST /scan/api/lab/capture?key=<LAB_KEY>` (`app/api/lab/capture/route.ts`), behind the
+lab's own `labAllowed`, returning `captureSummary(ev)` (`lib/scanV2/captureGaps.ts`). `cart.py` calls it;
+§4.2's `/api/scan` call and open question 2 are superseded.
+
 1. **A Python runner over `POST /scan/api/scan`, with checkout added to `diag`** (chosen). Reuses
    `run.py`'s pattern and the real route. Cost: each store is also judged (AI calls, about the price of one
    test scan). Works against `http://localhost:3000` and a Vercel preview alike.

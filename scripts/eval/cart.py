@@ -3,14 +3,15 @@
 Cart and checkout audit: did each store give us its cart (drawer or page) and the first checkout screen,
 on desktop and mobile? If not, why? (docs/superpowers/specs/2026-12-14-cart-checkout-audit-design.md)
 
-  python3 scripts/eval/cart.py --base https://<scanner deployment> [--only id1,id2] [--workers 2]
+  LAB_KEY=... python3 scripts/eval/cart.py --base https://<scanner deployment> [--only id1,id2] [--workers 2]
   python3 scripts/eval/cart.py --base ... --compare scripts/eval/runs/cart-<stamp>.json
   python3 scripts/eval/cart.py --selftest
 
-One test scan per store in cart-stores.json (an @cxo.studio email, so cart and checkout are captured; each
-scan is also judged, so it costs OpenRouter tokens). Writes scripts/eval/runs/cart-<timestamp>.json.
+One capture per store in cart-stores.json through POST /scan/api/lab/capture (the paid report's capture:
+add to cart, cart views, checkout via Browserbase), with no AI judging: no OpenRouter tokens. Needs the lab
+key (--key or LAB_KEY). Writes scripts/eval/runs/cart-<timestamp>.json.
 """
-import argparse, json, os, ssl, time, urllib.request, urllib.error, concurrent.futures as cf
+import argparse, json, os, ssl, time, urllib.parse, urllib.request, urllib.error, concurrent.futures as cf
 from collections import Counter
 from datetime import datetime, timezone
 
@@ -36,11 +37,10 @@ def reasons(d, error=None):
         return [f"scan failed: {error[:80]}"]
     return [f"{g['area']}/{g['device']}: {g['code']}" for g in (d or {}).get("captureGaps") or []]
 
-def scan(base, store, rules, stamp):
+def scan(base, store, key):
     t0 = time.time()
     try:
-        data = call(f"{base}/scan/api/scan", {"url": store["url"], "rules": rules, "captureScreenshot": False,
-                                              "email": f"eval-cart-{store['id']}-{stamp}@cxo.studio", "scanId": f"eval-cart-{stamp}-{store['id']}"})
+        data = call(f"{base}/scan/api/lab/capture?{urllib.parse.urlencode({'key': key})}", {"url": store["url"]})
         diag = data.get("diag") or {}
         return {**store, "seconds": round(time.time() - t0), "diag": {k: diag.get(k) for k in FIELDS}}
     except urllib.error.HTTPError as e:
@@ -85,6 +85,7 @@ def main():
     ap.add_argument("--only", default="")
     ap.add_argument("--workers", type=int, default=2, help="Browserbase sessions are the bottleneck")
     ap.add_argument("--compare", default="")
+    ap.add_argument("--key", default=os.environ.get("LAB_KEY", ""), help="lab key (default: LAB_KEY)")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
     if a.selftest:
@@ -95,13 +96,11 @@ def main():
     if a.only:
         keep = set(a.only.split(","))
         stores = [s for s in stores if s["id"] in keep]
-    # required by /api/scan; a test email makes the server judge its own Live + Draft list anyway
-    rules = call(f"{a.base}/scan/api/conversion-checkpoints?pageType=product")["rules"]
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M")
     print(f"{len(stores)} stores, {a.workers} at a time, against {a.base}", flush=True)
     out = []
     with cf.ThreadPoolExecutor(a.workers) as ex:
-        for r in ex.map(lambda s: scan(a.base, s, rules, stamp), stores):
+        for r in ex.map(lambda s: scan(a.base, s, a.key), stores):
             print(f"  {r['id']:<20} {r['seconds']:>4}s {'good' if good(r.get('diag')) else 'bad'} {r.get('error','')[:80]}", flush=True)
             out.append(r)
     print()

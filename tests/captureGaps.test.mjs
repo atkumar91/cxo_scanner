@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { captureGaps, gapSentence } from '../lib/scanV2/captureGaps.ts'
+import { captureGaps, captureSummary, gapSentence } from '../lib/scanV2/captureGaps.ts'
 
 const full = { cartView: {}, mobileCartView: {}, checkout: [{}], mobileCheckout: [{}], cartTest: 'one item added, cart now holds 1' }
 const noCheckout = (checkoutNote) => ({ ...full, checkout: [], mobileCheckout: [], checkoutNote })
@@ -68,4 +68,15 @@ test('customer sentence names the area and never the raw note', () => {
   assert.doesNotMatch(s, /remote browser/)
   assert.match(gapSentence('blocked', 'cart'), /cart/)
   assert.doesNotMatch(gapSentence('blocked', 'cart'), /checkout/)
+})
+
+test('capture summary: booleans, counts, notes and gaps, never images', () => {
+  const ev = { ...full, cartPage: [{}, {}], mobileCartPage: undefined, checkout: [{}, {}], mobileCheckout: [], cartKind: 'drawer', checkoutNote: undefined, checkoutShippingNote: 'shipping methods did not appear for the test address' }
+  const s = captureSummary(ev)
+  assert.deepEqual(s, {
+    cartView: true, mobileCartView: true, cartPage: 2, mobileCartPage: 0, checkout: 2, mobileCheckout: 0,
+    cartKind: 'drawer', cart: 'one item added, cart now holds 1', checkoutNote: undefined,
+    checkoutShippingNote: 'shipping methods did not appear for the test address',
+    captureGaps: [{ area: 'checkout', device: 'mobile', code: 'other', note: 'mobile checkout not captured' }],
+  })
 })

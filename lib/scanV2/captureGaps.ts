@@ -23,6 +23,7 @@ export type CaptureGap = { area: GapArea; device: GapDevice; code: GapCode; note
 type GapEvidence = {
   cartTest?: string
   checkoutNote?: string
+  checkoutShippingNote?: string
   cartKind?: string
   cartView?: unknown
   cartPage?: unknown[]
@@ -73,6 +74,23 @@ export function captureGaps(ev: GapEvidence): CaptureGap[] {
       : { area: 'checkout', device: 'mobile', code: codeOf(checkoutNote), note: checkoutNote })
   }
   return out
+}
+
+/** What the audit and the scan diagnostics report about cart and checkout: no images, no page text. */
+export function captureSummary(ev: GapEvidence) {
+  return {
+    cartView: !!ev.cartView,
+    mobileCartView: !!ev.mobileCartView,
+    cartPage: ev.cartPage?.length || 0,
+    mobileCartPage: ev.mobileCartPage?.length || 0,
+    checkout: ev.checkout?.length || 0,
+    mobileCheckout: ev.mobileCheckout?.length || 0,
+    cartKind: ev.cartKind,
+    cart: ev.cartTest,
+    checkoutNote: ev.checkoutNote,
+    checkoutShippingNote: ev.checkoutShippingNote,
+    captureGaps: captureGaps(ev),
+  }
 }
 
 /** The sentence a store owner reads in place of "couldn't check". Never the raw note. */

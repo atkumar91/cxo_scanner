@@ -228,6 +228,23 @@ Spec: audit §4.2, §4.3.
   Expected: 20 rows. Save the printed reason counts in the commit message: they order Tasks 6–8.
 - [ ] **Step 5: Commit** runner, store list and the baseline run file: `"Cart and checkout audit: runner, 20 stores, baseline N/20"`.
 
+### Task 5b: Capture-only audit route (added 2026-12-14, user decision: no OpenRouter cost per audit run)
+
+Spec: audit §3, approach 2 (now chosen over approach 1; O3 closed).
+
+**Files:**
+- Modify: `lib/scanV2/captureGaps.ts` (add `captureSummary`), `lib/scanV2/index.ts` (`diag` spreads it), `tests/captureGaps.test.mjs`
+- Create: `app/api/lab/capture/route.ts`; Modify: `vercel.json` (memory 3009 for the route, like `/api/scan`), `scripts/eval/cart.py`
+
+**Interfaces:**
+- Produces: `captureSummary(ev): { cartView, mobileCartView: boolean; cartPage, mobileCartPage, checkout, mobileCheckout: number; cartKind?, cart?, checkoutNote?, checkoutShippingNote?: string; captureGaps: CaptureGap[] }`;
+  `POST /scan/api/lab/capture?key=<LAB_KEY>` body `{ url }` → `{ diag: captureSummary(ev), seconds }`, 403 unless `labAllowed(key)`, 400 without a URL, 422 with the `PageCheckError` message.
+- `cart.py` calls the route (`--key` or `LAB_KEY` from the environment) instead of `/api/scan`; no rules, no judging.
+
+- [ ] Test `captureSummary` (counts, booleans, gaps) → RED → implement → GREEN; `diag` uses it.
+- [ ] Route + `vercel.json`; `npx tsc --noEmit`; `curl` without a key on a server with `LAB_KEY` set → 403 (no capture runs).
+- [ ] `cart.py --selftest`; commit.
+
 ### Task 6: Pop-ups, cookie banners and age gates around the cart and checkout
 
 Spec: blockers 2.1, 2.2, 2.3. Do this task in the order the baseline's counts say; skip a sub-step whose
