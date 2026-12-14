@@ -33,6 +33,10 @@ lab next to the exact screenshots and answer the AI gave, within a minute.
 
 ## 2. Findings that shape the design
 
+> **Correction (final review, 2026-12-14):** finding 1 is wrong for background scans (cxo.studio `/start`):
+> they call `/api/scan` without an email and were not saved to the lab. Fixed on this branch by
+> `labSourceFor` (a scan with a `jobId` is saved as a free lab scan). See the handoff, §5.
+
 1. **Every customer scan is already in the lab, with its screenshots.** Since `8672943`, `/api/scan` saves
    test scans, free scans and each paid-report page with `saveTestScan` (`app/api/scan/route.ts:1261–1283`):
    lab id `free-<scanId>` or `paid-<scanId or reportJob>`, `source: 'free' | 'report'`, evidence images in the
