@@ -51,3 +51,18 @@ Batch runner used: `POST /scan/api/report/test` (test emails only).
 
 ## Environment
 `.env.example` lists every variable with what it does. Values only in Vercel: `vercel env pull .env.local`.
+
+## Cart and checkout audit
+Does each store give us its cart (drawer or page) and the first checkout screen, on desktop and mobile?
+`scripts/eval/cart.py` runs the paid report's capture on the stores in `scripts/eval/cart-stores.json` through
+`POST /scan/api/lab/capture?key=LAB_KEY`: no AI judging, so no OpenRouter cost, one Browserbase session per store.
+
+```
+LAB_KEY=... python3 scripts/eval/cart.py --base https://<preview or audit.cxo.studio> [--only id1,id2]
+LAB_KEY=... python3 scripts/eval/cart.py --base ... --compare scripts/eval/runs/cart-<stamp>.json
+```
+
+It prints one row per store (yes/- per picture, and the reason for each missing one: `password`, `blocked`,
+`sold_out`, `timeout`…, see `lib/scanV2/captureGaps.ts`), the `good` count and the reasons by frequency.
+Checkout needs the Browserbase keys, so run it against a deployment that has them, not a laptop.
+Design: `docs/superpowers/specs/2026-12-14-cart-checkout-*.md`.
