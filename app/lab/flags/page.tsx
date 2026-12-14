@@ -35,6 +35,10 @@ function Shots({ labId, k }: { labId: string; k: string }) {
   )
 }
 
+// one decision at a time: labels of one scan are read, changed and written back, so two at once could lose one
+let decisions: Promise<unknown> = Promise.resolve()
+const oneAtATime = <T,>(job: () => Promise<T>): Promise<T> => { const run = decisions.then(job, job); decisions = run.catch(() => {}); return run }
+
 /** AI was right / AI was wrong: saved as a lab label (pass, fail or not relevant), with an optional why. */
 function Decide({ f, k, onDone }: { f: LabFlag; k: string; onDone: (flag: LabFlag, note: string) => void }) {
   const [why, setWhy] = useState('')
@@ -44,7 +48,7 @@ function Decide({ f, k, onDone }: { f: LabFlag; k: string; onDone: (flag: LabFla
   const needsPick = f.answer === 'na' || f.answer === 'unknown'
   const send = async (verdict: 'right' | 'wrong' | 'undo') => {
     setState('saving')
-    const r = await fetch(api(`/lab/flags/decide${k ? `?key=${encodeURIComponent(k)}` : ''}`), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ labId: f.labId, checkpoint: f.checkpoint, verdict, label: verdict === 'wrong' && pick ? pick : undefined, why }) })
+    const r = await oneAtATime(() => fetch(api(`/lab/flags/decide${k ? `?key=${encodeURIComponent(k)}` : ''}`), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ labId: f.labId, checkpoint: f.checkpoint, verdict, label: verdict === 'wrong' && pick ? pick : undefined, why }) }))
     const d = await r.json().catch(() => ({}))
     if (!r.ok) return setState(d.error || 'Not saved')
     setState('')

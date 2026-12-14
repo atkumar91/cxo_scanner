@@ -30,8 +30,30 @@ export function labIdFor(source: FlagSource, scanId: string | null | undefined, 
 
 /** Paid-report page jobs are `report_<order>__<page>`; test emails are decided by the caller (isTestEmail). */
 export function sourceOf(job: { scan_id: string }, isTest: boolean): FlagSource {
-  if (isTest) return 'test'
-  return job.scan_id.startsWith('report_') ? 'report' : 'free'
+  // report pages first: the report's own /api/scan call sends no email, so even a test buyer's pages are 'paid-…'
+  if (job.scan_id.startsWith('report_')) return 'report'
+  return isTest ? 'test' : 'free'
+}
+
+/**
+ * Which lab tab /api/scan saves a scan under, or null (not saved). Background scans (cxo.studio /start)
+ * judge before the email is known: their job id makes them free scans, so their flags have screenshots.
+ */
+export function labSourceFor(s: { email?: string | null; isTest: boolean; paidScan: boolean; reportJob?: string | null; jobId?: string | null }): FlagSource | null {
+  if (s.email && s.isTest) return 'test'
+  if (s.paidScan && s.reportJob) return 'report'
+  return s.email || s.jobId ? 'free' : null
+}
+
+/** Every item of a paged listing: pages of `size` until a short one, at most `max` items. */
+export async function collectPages<T>(fetchPage: (offset: number, size: number) => Promise<T[]>, size: number, max: number): Promise<T[]> {
+  const out: T[] = []
+  while (out.length < max) {
+    const page = await fetchPage(out.length, size)
+    out.push(...page)
+    if (page.length < size) break
+  }
+  return out.slice(0, max)
 }
 
 const ANSWERS: readonly string[] = ['pass', 'fail', 'na', 'unknown']
@@ -104,7 +126,7 @@ export function groupFlags(flags: LabFlag[], undecidedOnly: boolean): { checkpoi
   return groups.sort((a, b) => b.flags[0].updatedAt.localeCompare(a.flags[0].updatedAt))
 }
 
-type FlagJob = { id: string; scan_id: string; email?: string | null; url: string; status: string; snapshot?: { results?: unknown[] } | null }
+type FlagJob = { id: string; scan_id: string; email?: string | null; url: string; status: string; answers?: { page?: string } | null; snapshot?: { results?: unknown[] } | null }
 export type FlagDeps = {
   getJob: (id: string) => Promise<FlagJob | null>
   listJobsByPrefix: (prefix: string) => Promise<FlagJob[]>
@@ -125,7 +147,12 @@ export async function recordFlagWith(deps: FlagDeps, input: { jobId: string; che
   let job = await deps.getJob(input.jobId)
   if (!rowsOf(job).length) return { status: 404, error: 'Unknown or unfinished scan' }
   if (job!.scan_id.startsWith('report_') && !job!.scan_id.includes('__')) {
-    const pages = (await deps.listJobsByPrefix(`${job!.scan_id}__`)).filter((p) => rowsOf(p).length)
+    // a page can be rescanned (…__<page>~<n>): the flag goes on the newest finished scan of each page, the one
+    // the report shows (app/api/report/[id]); jobs come oldest first
+    const all = await deps.listJobsByPrefix(`${job!.scan_id}__`)
+    const latest = new Map<string, FlagJob>()
+    for (const p of all) if (rowsOf(p).length) latest.set(p.answers?.page || 'product', p)
+    const pages = Array.from(latest.values())
     const id = pageJobFor(input.checkpoint, pages.map((p) => ({ id: p.id, results: rowsOf(p) })))
     job = pages.find((p) => p.id === id) || null
   }

@@ -180,3 +180,37 @@ test('deciding again keeps the label from before the first decision', () => {
   assert.equal(second.labels.rec1, 'fail')
   assert.equal(second.flag.decision.previous, 'na')
 })
+
+import { labSourceFor, collectPages } from '../lib/lab/flagRules.ts'
+
+test('background scans (no email yet, a job id) are kept in the lab as free scans', () => {
+  assert.equal(labSourceFor({ email: '', isTest: false, paidScan: false, reportJob: undefined, jobId: 'j1' }), 'free')
+  assert.equal(labSourceFor({ email: 'a@b.com', isTest: false, paidScan: false }), 'free')
+  assert.equal(labSourceFor({ email: 'me@cxo.studio', isTest: true, paidScan: false }), 'test')
+  assert.equal(labSourceFor({ email: '', isTest: false, paidScan: true, reportJob: 'r1' }), 'report')
+  assert.equal(labSourceFor({ email: '', isTest: false, paidScan: false }), null)
+})
+
+test('a report bought with a test email is still a report lab scan', () => {
+  assert.equal(sourceOf({ scan_id: 'report_o1__product' }, true), 'report')
+})
+
+test('a report flag lands on the newest finished scan of that page (after a rescan)', async () => {
+  const parent = { id: 'p', scan_id: 'report_o1', email: 'b@b.com', url: 'https://s.com', status: 'done', snapshot: { results: [row] } }
+  const old = { id: 'q0', scan_id: 'report_o1__product', answers: { page: 'product' }, email: '', url: 'https://s.com/products/old', status: 'done', snapshot: { results: [row] } }
+  const fresh = { id: 'q1', scan_id: 'report_o1__product~1', answers: { page: 'product' }, email: '', url: 'https://s.com/products/new', status: 'done', snapshot: { results: [row] } }
+  const running = { id: 'q2', scan_id: 'report_o1__product~2', answers: { page: 'product' }, email: '', url: 'https://s.com/products/next', status: 'running', snapshot: null }
+  const { deps, saved } = fakes([parent, old, fresh, running])
+  await recordFlagWith(deps, { jobId: 'p', checkpoint: row.ruleId, where: 'report' })
+  assert.equal(saved[0].url, 'https://s.com/products/new')
+  assert.equal(saved[0].labId, 'paid-report_o1__product1')
+})
+
+test('collectPages reads every page until a short one, up to the cap', async () => {
+  const items = Array.from({ length: 23 }, (_, i) => i)
+  const calls = []
+  const all = await collectPages(async (offset, size) => { calls.push(offset); return items.slice(offset, offset + size) }, 10, 1000)
+  assert.equal(all.length, 23)
+  assert.deepEqual(calls, [0, 10, 20])
+  assert.equal((await collectPages(async (o, s) => items.slice(o, o + s), 10, 15)).length, 15)
+})

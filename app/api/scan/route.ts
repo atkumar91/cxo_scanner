@@ -61,7 +61,7 @@ import { V2_MODEL } from '@/lib/scanV2/judge'
 import { saveEvidence, loadEvidence } from '@/lib/scanJobs/evidence'
 import { isBypass } from '@/lib/usage/bypass'
 import { saveTestScan } from '@/lib/lab/store'
-import { labIdFor } from '@/lib/lab/flagRules'
+import { labIdFor, labSourceFor } from '@/lib/lab/flagRules'
 import { saveLeadScan } from '@/lib/leads/store'
 import { checkDomainLimit, domainLimitMessage } from '@/lib/usage/domainLimit'
 import { checkScanLimit, registerScan } from '@/lib/usage/scanLimit'
@@ -1262,7 +1262,9 @@ export async function POST(request: NextRequest) {
         // every scan is kept in the lab (lib/lab, behind LAB_KEY) for labelling: test scans, customers' free
         // scans and each page of a paid report, so accuracy is also measured on real stores
         let labId: string | undefined
-        const labSource = email && isTestEmail(email) ? 'test' : paidScan && reportJob ? 'report' : email ? 'free' : null
+        // background scans (cxo.studio /start) judge before the email is known: their job id keeps them too,
+        // so a "This looks wrong" flag on them has its screenshots (lib/lab/flagRules.ts)
+        const labSource = labSourceFor({ email, isTest: isTestEmail(email), paidScan, reportJob, jobId })
         if (labSource) {
           const id = labIdFor(labSource, scanId, reportJob)
           labId = await saveTestScan({

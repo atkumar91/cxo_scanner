@@ -14,7 +14,7 @@ import { noStoreFetch } from '@/lib/supabaseFetch'
 import type { Evidence, Tile } from '@/lib/scanV2/capture'
 import type { V2Row } from '@/lib/scanV2'
 import type { ScanRule } from '@/lib/conversionCheckpoints/getCheckpointRules'
-import type { LabFlag } from '@/lib/lab/flagRules'
+import { collectPages, type LabFlag } from '@/lib/lab/flagRules'
 
 /** Which part of the evidence each saved image is, so it can be rebuilt for a re-judge. */
 type ImageRole = 'desktop' | 'mobile' | 'tab' | 'gallery' | 'mobileMenu' | 'cartHeader' | 'emptyCart' | 'cartView' | 'cartPage' | 'mobileCartView' | 'mobileCartPage' | 'checkout' | 'mobileCheckout'
@@ -470,11 +470,15 @@ export async function saveFlag(f: LabFlag) {
 }
 
 /** Every flag (newest version each), newest first. */
-export async function listFlags(limit = 500): Promise<LabFlag[]> {
+export async function listFlags(limit = 5000): Promise<LabFlag[]> {
   const store = await bucket()
-  const { data, error } = await store.list('flags', { limit })
-  if (error) throw error
-  const folders = (data || []).filter((d) => d.name && !d.name.endsWith('.json')).map((d) => `flags/${d.name}`)
+  // listed by name, not date: read every page, or whole lab id ranges would drop out past one page
+  const entries = await collectPages(async (offset, size) => {
+    const { data, error } = await store.list('flags', { limit: size, offset })
+    if (error) throw error
+    return data || []
+  }, 1000, limit)
+  const folders = entries.filter((d) => d.name && !d.name.endsWith('.json')).map((d) => `flags/${d.name}`)
   const out: LabFlag[] = []
   for (let i = 0; i < folders.length; i += 20) out.push(...((await Promise.all(folders.slice(i, i + 20).map((f) => readLatest<LabFlag>(f)))).filter(Boolean) as LabFlag[]))
   return out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))

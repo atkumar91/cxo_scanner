@@ -56,6 +56,8 @@ export function startScanJob(input: { scanId: string; email: string; url: string
   let timer = 0;
   let stopped = false;
   const ls = (k: string) => { try { return localStorage.getItem(k) || ""; } catch { return ""; } };
+  // the previous scan's job must not stay behind if this one isn't created ("This looks wrong" uses it)
+  try { localStorage.removeItem("scanJobId"); } catch { /* ignore */ }
 
   const beat = () => { if (id && !stopped) fetch(api(`/scan/job/${id}/beat`), { method: "POST", keepalive: true }).catch(() => {}); };
   const leave = () => { if (id && !stopped) try { navigator.sendBeacon(api(`/scan/job/${id}/leave`), "1"); } catch { /* ignore */ } };
