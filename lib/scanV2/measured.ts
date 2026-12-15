@@ -313,7 +313,8 @@ export const MEASURED: Record<string, Measure> = {
     const MAIN = ['search', 'cart', 'menu', 'close']
     const missing = Array.from(new Set(all.filter((i) => !i.named && MAIN.includes(i.kind)).map((i) => i.kind)))
     if (missing.length) return { answer: 'fail', evidence: `The ${missing.join(', ')} icon${missing.length > 1 ? 's have' : ' has'} no label for screen readers, so a blind shopper hears only "button" or "link".` }
-    if (all.every((i) => i.named)) {
+    // the checkpoint is about the search, cart, menu and close icons: an unlabelled logo link does not block a pass
+    if (all.some((i) => MAIN.includes(i.kind)) && all.filter((i) => MAIN.includes(i.kind) || i.kind === 'account').every((i) => i.named)) {
       const named = Array.from(new Set(all.filter((i) => MAIN.includes(i.kind)).map((i) => `${i.kind} ("${i.name}")`))).slice(0, 4)
       return { answer: 'pass', evidence: `The header's icon buttons have labels for screen readers${named.length ? `: ${named.join(', ')}` : ''}.` }
     }
@@ -365,6 +366,112 @@ export const MEASURED: Record<string, Measure> = {
       return { answer: 'pass', evidence: z.zoom === 'hover' ? 'The product image zooms in when the mouse moves over it.' : 'Clicking the product image opens a larger view to see the details.' }
     }
     if (z.zoom === 'none') return { answer: 'fail', evidence: 'Hovering or clicking the main product image does not open a larger view, so shoppers cannot look at the details.' }
+    return null
+  },
+
+  // Keyboard: can you see where you are (visible focus)? 15 Tab presses from the top, desktop.
+  // Airtable: a visible change on each link and button → pass; focus invisible on the main ones → fail.
+  recvYVNn9bWckSevA: (_ev, f) => {
+    const c = f.focus as { checked: number; changed: number; unchanged: string[] } | null | undefined
+    if (!c || c.checked < 5) return null
+    const share = c.changed / c.checked
+    if (share >= 0.8) return { answer: 'pass', evidence: `Pressing Tab shows where you are: ${c.changed} of the ${c.checked} links and buttons we reached get a visible outline or style change.` }
+    if (share <= 0.3) return { answer: 'fail', evidence: `Pressing Tab moves through the page without showing where you are: ${c.checked - c.changed} of the ${c.checked} links and buttons we reached look the same when focused${c.unchanged.length ? ` (for example ${c.unchanged.slice(0, 3).map((n) => `"${n}"`).join(', ')})` : ''}.` }
+    return null
+  },
+
+  // Does the 404 page help the shopper continue? (a made-up product link, read in the background)
+  // Airtable: header kept + at least two of search box, category links, products → pass; only an error
+  // message or a single "back to home" button, or every missing link sent to the homepage → fail.
+  rec9lknItJPbEZ4Hf: (_ev, f) => {
+    const n = f.deadEnds?.notFound as import('./capture').DeadEndPage | null | undefined
+    if (!n || n.wall) return null
+    if (n.toHome) return { answer: 'fail', evidence: 'A link to a page that does not exist sends the shopper to the homepage without saying so, instead of a page that explains it and helps them on.' }
+    if (n.status !== 404 || !n.main) return null
+    const ways = [n.search && 'a search box', n.collections >= 2 && 'category links', n.products >= 2 && 'products'].filter(Boolean) as string[]
+    if (n.header && ways.length >= 2) return { answer: 'pass', evidence: `The "page not found" page keeps the header and offers ${ways.join(' and ')}, so the shopper can carry on.` }
+    if (!n.search && n.products === 0 && n.collections <= 1 && n.links <= 1) return { answer: 'fail', evidence: `The "page not found" page only shows an error message${n.links === 1 ? ' and one button' : ''}: no search box, categories or products to continue with.` }
+    return null
+  },
+
+  // Does a search with no results offer a way forward? (a nonsense word searched in the background)
+  // Airtable: two ways forward (spelling suggestion, products, categories, contact) → pass; only "nothing
+  // found" → fail; fewer than 20 products or no search → not relevant.
+  recEwhpkC7Fpe6drp: (_ev, f) => {
+    const small = smallCatalog(f, 20)
+    if (small) return small
+    const r = f.deadEnds?.noResults as import('./capture').DeadEndPage | null | undefined
+    // only a page that says it found nothing (a fuzzy search may still list products)
+    if (!r || r.wall || r.status !== 200 || !r.main || !r.noResultsText) return null
+    const ways = [r.suggestion && 'a spelling suggestion', r.products >= 2 && 'products', r.collections >= 2 && 'category links', r.contact > 0 && 'a way to contact the store'].filter(Boolean) as string[]
+    if (ways.length >= 2) return { answer: 'pass', evidence: `A search that finds nothing still offers ${ways.join(' and ')}.` }
+    // a search app may fill the page in after it loads: the screenshot decides
+    if (r.app) return null
+    if (!ways.length) return { answer: 'fail', evidence: 'A search that finds nothing only says so: no suggestion, products, categories or contact to carry on with.' }
+    return null
+  },
+
+  // Do dead-end pages offer a next step? The broad checkpoint: the 404 page and the no-results search
+  // above decide it. Either a bare dead end → fail; both helpful → pass; otherwise the model.
+  rec2NXZ5QTVyDYSua: (ev, f) => {
+    const nf = MEASURED.rec9lknItJPbEZ4Hf(ev, f)
+    const nr = f.deadEnds?.noResults ? MEASURED.recEwhpkC7Fpe6drp(ev, { ...f, catalogSize: undefined }) : null
+    const bad = [nf, nr].find((v) => v?.answer === 'fail')
+    if (bad) return bad
+    if (nf?.answer === 'pass' && nr?.answer === 'pass') return { answer: 'pass', evidence: `${nf.evidence} ${nr.evidence}` }
+    return null
+  },
+
+  // Is the text readable (contrast 4.5:1, 3:1 for large text)? Body text, prices and the add-to-cart
+  // button, each against the colour behind it (text over pictures is skipped). Airtable: all reach the
+  // ratio → pass; body text, prices or the main button below → fail.
+  recLak6GbIWdNz9I6: (_ev, f) => {
+    const c = f.contrast as import('./capture').ContrastCheck | null | undefined
+    if (!c) return null
+    const say = (g: import('./capture').ContrastGroup, what: string) => g.worst ? `${what} ("${g.worst.text}") is ${g.worst.ratio}:1 against its background, under the ${g.worst.need}:1 needed` : ''
+    if (c.button.low) return { answer: 'fail', evidence: `${say(c.button, 'The add-to-cart button text')}.` }
+    if (c.price.checked && c.price.low / c.price.checked >= 0.5) return { answer: 'fail', evidence: `${say(c.price, 'The price')}.` }
+    if (c.body.checked >= 6 && c.body.low / c.body.checked >= 0.25) return { answer: 'fail', evidence: `${c.body.low} of the ${c.body.checked} blocks of body text we checked are too light to read easily${c.body.worst ? `, for example "${c.body.worst.text}" at ${c.body.worst.ratio}:1 (${c.body.worst.need}:1 needed)` : ''}.` }
+    if (c.body.checked >= 6 && c.body.low / c.body.checked < 0.1 && c.price.low === 0 && c.button.low === 0 && c.price.checked + c.button.checked > 0)
+      return { answer: 'pass', evidence: `Body text, prices and the add-to-cart button all reach the contrast needed to read them (${c.body.checked - c.body.low} of ${c.body.checked} text blocks, ${c.price.checked} price${c.price.checked === 1 ? '' : 's'}${c.button.checked ? ', the button' : ''}).` }
+    return null
+  },
+
+  // Are recent reviews shown (newest within 3 months)? The dates the review widget prints.
+  // Airtable: one review in the last 3 months → pass; newest older than 6 months → fail.
+  rec8XAYwontruAjn9: (_ev, f) => {
+    const r = f.reviewDates as import('./capture').ReviewDates | null | undefined
+    if (!r || !r.dates || r.newestDaysMin === null || r.newestDaysMax === null) return null
+    const ago = (d: number) => (d < 1 ? 'today' : d < 45 ? `${d} day${d === 1 ? '' : 's'} ago` : `about ${Math.round(d / 30.4)} months ago`)
+    if (r.newestDaysMax <= 92) return { answer: 'pass', evidence: `The newest review shown is from ${ago(r.newestDaysMax)}${r.app ? ` (${r.app})` : ''}: shoppers see the product is still bought and reviewed.` }
+    if (r.newestDaysMin > 183) return { answer: 'fail', evidence: `The newest review shown is from ${ago(r.newestDaysMin)}${r.app ? ` (${r.app})` : ''}: old reviews make shoppers wonder if the product still sells.` }
+    return null
+  },
+
+  // Does a filter update the products without a full page reload? (collection page, desktop, one filter clicked)
+  // Airtable: updates without a reload, active filters as removable chips → pass; reloads and closes the
+  // panel, or no way to see and remove active filters → fail; no filters → not relevant.
+  recXEoY42x4W6qMHr: (_ev, f) => {
+    const x = f.collectionNav?.filter as import('./capture').CollectionNav['filter'] | undefined
+    if (!x) return null
+    if (!x.found) return x.anyFilterUi ? null : { answer: 'na', evidence: 'The collection page has no filters.' }
+    if (x.stayed && (x.gridChanged || x.urlChanged) && x.chips) return { answer: 'pass', evidence: `Clicking the "${x.label}" filter updated the products without reloading the page, and the active filter shows as a chip to remove.` }
+    // a reload counts only when the filter shows in the new address: proof our click applied it
+    if (!x.stayed && !x.panelOpen && x.filterInUrl) return { answer: 'fail', evidence: `Clicking the "${x.label}" filter reloaded the whole page and closed the filter panel: to add a second filter the shopper starts over.` }
+    return null
+  },
+
+  // After opening a product and pressing back, is the shopper where they were in the list? (desktop)
+  // Airtable: same products at the same place → pass; back to the top or loaded products dropped → fail;
+  // fewer than 8 products → not relevant.
+  recyPpqNFeKRCelUJ: (_ev, f) => {
+    const b = f.collectionNav?.back as import('./capture').CollectionNav['back'] | undefined
+    if (!b) return null
+    if (b.products < 8 && b.detail === 'fewer than 8 products') return { answer: 'na', evidence: `The collection shows ${b.products} products, so it fits on about one screen.` }
+    if (/quick view|no product card|back led/.test(b.detail)) return null
+    if (b.samePlace && b.productsAfter >= b.products * 0.9) return { answer: 'pass', evidence: 'After opening a product further down the list and pressing back, the shopper lands on the same spot, with the same products.' }
+    if (b.beforeY > 600 && b.afterY < 150) return { answer: 'fail', evidence: 'After opening a product further down the list and pressing back, the page jumps back to the top: the shopper has to scroll down again to find their place.' }
+    if (b.productsAfter < b.products * 0.7) return { answer: 'fail', evidence: `After pressing back, the list shows ${b.productsAfter} products instead of the ${b.products} loaded before: the shopper loses their place.` }
     return null
   },
 
@@ -611,6 +718,7 @@ export const MEASURED: Record<string, Measure> = {
     if (!c?.found) return { answer: 'unknown', evidence: 'No cookie banner was shown to our visit (stores often show it only to EU visitors), so we could not check it.' }
     if (c.wall) return { answer: 'fail', evidence: 'The cookie banner blocks the whole phone screen until the shopper answers it (a cookie wall).' }
     if (c.coversPct >= 60) return { answer: 'fail', evidence: `The cookie banner covers about ${c.coversPct}% of a phone screen.` }
+    if (!c.reject && !c.accept) return { answer: 'fail', evidence: 'The cookie banner has no accept or reject button: the shopper can only open the preferences or close it (consent taken by "continuing to browse").' }
     if (!c.reject) return { answer: 'fail', evidence: 'The cookie banner has no one-tap reject option next to accept.' }
     return { answer: 'pass', evidence: `The cookie banner covers about ${c.coversPct}% of a phone screen and can be accepted or rejected in one tap.` }
   },
@@ -670,7 +778,8 @@ export const MEASURED: Record<string, Measure> = {
 
   // Search checkpoints on small stores: with under 20 products the whole range fits in the menu
   ...Object.fromEntries(
-    ['recjEVPpCRkdi17EE', 'recHkGvsYH1vmYzwt', 'recPKeMkL99ewxiFu', 'rec9YqyUjHjIYlVIH', 'recWctdeyEyTRSFcU', 'recEwhpkC7Fpe6drp', 'recabn64gTwNLfVr6', 'recgzCeCt88qIsOG2'].map((id) => [
+    // (recEwhpkC7Fpe6drp, the no-results page, has its own rule above: it checks the catalog size first)
+    ['recjEVPpCRkdi17EE', 'recHkGvsYH1vmYzwt', 'recPKeMkL99ewxiFu', 'rec9YqyUjHjIYlVIH', 'recWctdeyEyTRSFcU', 'recabn64gTwNLfVr6', 'recgzCeCt88qIsOG2'].map((id) => [
       id,
       (_ev: Evidence, f: F) => smallCatalog(f, 20),
     ]),

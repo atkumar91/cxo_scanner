@@ -2073,6 +2073,32 @@ export async function readCookieBanner(page: Page) {
 }
 
 /**
+ * The cookie banner seen from a fresh private phone window. The phone visit shares its cookies with the
+ * desktop visit, which may already have closed the banner, or browsed on with an "accepted by
+ * continuing" banner (OneTrust): the phone then never sees it (skims.com, 15 Dec).
+ */
+export async function readCookieBannerFresh(browser: LaunchedBrowser, url: string) {
+  const ctx = await browser.createBrowserContext()
+  try {
+    const page = await ctx.newPage()
+    await page.setViewport({ width: MOBILE.width, height: MOBILE.height, isMobile: true, hasTouch: true, deviceScaleFactor: 1 })
+    await page.setUserAgent(MOBILE_UA)
+    await prepare(page)
+    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 25000 })
+    await new Promise((r) => setTimeout(r, 1500))
+    let banner = await readCookieBanner(page).catch(() => null)
+    for (let i = 0; i < 10 && !banner?.found; i++) {
+      await new Promise((r) => setTimeout(r, 500))
+      banner = await readCookieBanner(page).catch(() => null)
+    }
+    const shot = banner?.found ? await page.screenshot({ type: 'jpeg', quality: JPEG_QUALITY, encoding: 'base64' }).catch(() => null) : null
+    return { banner, shot }
+  } finally {
+    await ctx.close().catch(() => {})
+  }
+}
+
+/**
  * A pop-up on landing (newsletter, discount, age gate) as a phone visitor first sees it, read before
  * cleanPage hides it: how much of the screen it covers and whether it has a visible close button.
  */
@@ -2370,7 +2396,22 @@ export async function readPageChecks(page: Page): Promise<PageChecks> {
       if (el instanceof HTMLInputElement && clean(el.value)) return clean(el.value)
       return ''
     }
+    // what a screen reader announces says best what the icon is; the code's class names come second
+    // (bombas.com's logo link carried a "drawer" class and was read as the menu, 15 Dec)
+    const kindOfName = (name: string) => {
+      const n = name.toLowerCase()
+      if (/\blogo\b|\bhome\b|startseite|accueil/.test(n)) return 'other' as const
+      if (/close|dismiss|fermer|schlie(ß|ss)en|cerrar|sluiten|chiudi|zamknij|stäng|luk\b/.test(n)) return 'close' as const
+      if (/search|recherch|suche|buscar|zoek|cerca|szukaj|sök|søg/.test(n)) return 'search' as const
+      if (/cart|\bbag\b|basket|panier|warenkorb|winkel(wagen|mand)|carrito|carrello|koszyk|kundvagn|kurv/.test(n)) return 'cart' as const
+      if (/menu|navigation|\bnav\b/.test(n)) return 'menu' as const
+      if (/account|log ?in|sign ?in|konto|compte|cuenta|profile|profil/.test(n)) return 'account' as const
+      return null
+    }
     const kindOf = (el: Element) => {
+      const href = el.getAttribute('href') || ''
+      // the logo: a link to the homepage
+      if (/^(\/|https?:\/\/[^/]+\/?)$/.test(href) || /logo/i.test(el.getAttribute('class') || '') || el.querySelector('[class*="logo" i]')) return 'other' as const
       const sig = `${el.getAttribute('href') || ''} ${el.id} ${el.getAttribute('class') || ''} ${el.getAttribute('aria-controls') || ''} ${el.getAttribute('data-action') || ''} ${Array.from(el.attributes).filter((a) => a.name.startsWith('data-')).map((a) => a.name).join(' ')} ${el.closest('[class*="search" i], [id*="search" i]') ? 'search' : ''} ${el.querySelector('use')?.getAttribute('href') || el.querySelector('use')?.getAttribute('xlink:href') || ''} ${el.querySelector('svg')?.getAttribute('class') || ''}`.toLowerCase()
       if (/close|dismiss/.test(sig)) return 'close' as const
       if (/search|predictive/.test(sig)) return 'search' as const
@@ -2387,6 +2428,13 @@ export async function readPageChecks(page: Page): Promise<PageChecks> {
           if (seenEls.has(el) || !shown(el)) continue
           // a parent already counted (header inside header): skip
           if ((el as HTMLElement).closest('[aria-hidden="true"]')) continue
+          // only what the shopper can reach: on screen and not covered. A closed drawer's close button
+          // slid off screen, or one under another layer, is not a control (ruggable.com, 15 Dec)
+          const box = el.getBoundingClientRect()
+          const cx = box.left + box.width / 2, cy = box.top + box.height / 2
+          if (cx < 0 || cy < 0 || cx > innerWidth || cy > innerHeight) continue
+          const hit = document.elementFromPoint(cx, cy)
+          if (!hit || !(hit === el || el.contains(hit) || hit.contains(el))) continue
           // icon-only: draws an icon, and shows no words
           const hasIcon = !!el.querySelector('svg, img, i, [class*="icon" i]') || /icon/i.test(el.getAttribute('class') || '')
           const visible = clean((el as HTMLElement).innerText)
@@ -2395,7 +2443,7 @@ export async function readPageChecks(page: Page): Promise<PageChecks> {
           seenEls.add(el)
           const name = accName(el)
           // a name needs words: a cart badge's "0" alone is read as "zero", not as "cart"
-          icons.push({ kind: kindOf(el), named: /\p{L}{2,}/u.test(name), name: name.slice(0, 40), where })
+          icons.push({ kind: kindOfName(name) ?? kindOf(el), named: /\p{L}{2,}/u.test(name), name: name.slice(0, 40), where })
         }
       }
     }
@@ -2411,7 +2459,8 @@ export async function readPageChecks(page: Page): Promise<PageChecks> {
     }
     // embedded players asked to autoplay with sound (browsers usually block it, so we only note it)
     // ---- order-tracking links: header, menus (also closed ones), footer
-    const TRACK = /track|tracking|order ?status|where.{0,8}order|wismo|suivi|suivre|traçage|volg|track ?& ?trace|bestelling|sendungsverfolgung|bestellstatus|verfolg|seguimiento|rastre|estado del pedido|traccia|tracciamento|stato dell.ordine|śledź|śledzenie|spåra|spor|seuranta|sledování/i
+    // whole words for the short ones: "spor" matched "Sports Bra Guide" (skims.com, 15 Dec)
+    const TRACK = /\btrack(ing|er)?\b|order ?status|where.{0,8}order|\bwismo\b|\bsuivi\b|\bsuivre\b|traçage|\bvolg\b|sendungsverfolgung|bestellstatus|\bverfolg|seguimiento|\brastre|estado del pedido|tracciamento|stato dell.ordine|śledź|śledzenie|\bspåra\b|\bspor\b|\bsporing\b|seuranta|sledování/i
     const zones = Array.from(document.querySelectorAll('header, nav, footer, [role="banner"], [role="navigation"], [role="contentinfo"], [class*="header" i], [class*="footer" i], [class*="menu" i], [class*="drawer" i]'))
     const links: PageChecks['trackOrder']['links'] = []
     const hrefs = new Set<string>()
@@ -2422,7 +2471,7 @@ export async function readPageChecks(page: Page): Promise<PageChecks> {
         const href = a.href
         if (hrefs.has(href) || text.length > 60) continue
         const path = (() => { try { return new URL(href).pathname + new URL(href).hostname } catch { return href } })()
-        if (!TRACK.test(text) && !/track|tracking|order-status|orderstatus|suivi|sendungsverfolgung|aftership|parcelpanel|17track|wonderment|malomo|narvar|route\.com|seguimiento/i.test(path)) continue
+        if (!TRACK.test(text) && !/\btrack(ing)?\b|order-status|orderstatus|\bsuivi\b|sendungsverfolgung|aftership|parcelpanel|17track|wonderment|malomo|narvar|route\.com|seguimiento/i.test(`${path.replace(/[-_/.]/g, ' ')} ${path}`)) continue
         // "Track & Trace" style words in a product name or a blog title are not tracking links
         if (/\/(products|collections|blogs)\//.test(path)) continue
         hrefs.add(href)
@@ -2431,6 +2480,536 @@ export async function readPageChecks(page: Page): Promise<PageChecks> {
     }
     return { icons, videos, trackOrder: { lang: (document.documentElement.lang || '').slice(0, 5).toLowerCase(), links: links.slice(0, 10) } }
   })
+}
+
+/**
+ * Keyboard focus (desktop): press Tab from the top of the page, and for each link or button reached
+ * compare its look while focused with its look before (outline, shadow, border, colours, underline,
+ * and the skip link coming into view). Only elements the shopper can see count.
+ */
+export type FocusCheck = { checked: number; changed: number; hidden: number; unchanged: string[] }
+export async function measureFocus(page: Page): Promise<FocusCheck | null> {
+  const ready = await page.evaluate(() => {
+    const look = (el: Element | null) => {
+      if (!el) return ''
+      const s = getComputedStyle(el)
+      const outline = s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0 ? `${s.outlineStyle} ${s.outlineWidth} ${s.outlineColor}` : 'none'
+      return [outline, s.boxShadow, s.borderTopColor, s.borderBottomColor, s.borderBottomWidth, s.backgroundColor, s.color, s.textDecorationLine, s.clip, s.clipPath, s.opacity].join('|')
+    }
+    const before = new Map<Element, string>()
+    const els = Array.from(document.querySelectorAll('a[href], button, input:not([type="hidden"]), select, textarea, summary, [tabindex]:not([tabindex="-1"])')).slice(0, 600)
+    for (const el of els) before.set(el, [look(el), look(el.firstElementChild), look(el.parentElement)].join('#'))
+    ;(window as any).__cxoFocus = { before, look }
+    ;(document.activeElement as HTMLElement | null)?.blur?.()
+    window.scrollTo(0, 0)
+    return els.length
+  }).catch(() => 0)
+  if (!ready) return null
+  const out: FocusCheck = { checked: 0, changed: 0, hidden: 0, unchanged: [] }
+  const seen = new Set<string>()
+  for (let i = 0; i < 15; i++) {
+    await page.keyboard.press('Tab').catch(() => {})
+    // focus styles often fade in
+    await new Promise((r) => setTimeout(r, 250))
+    const r = await page.evaluate((i) => {
+      const { before, look } = (window as any).__cxoFocus as { before: Map<Element, string>; look: (el: Element | null) => string }
+      let el = document.activeElement
+      while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement
+      if (!el || el === document.body) return null
+      el.setAttribute('data-cxo-tab', String(i))
+      const was = before.get(el)
+      const box = el.getBoundingClientRect()
+      const visible = box.width > 4 && box.height > 4 && box.right > 0 && box.bottom > 0 && box.left < innerWidth && box.top < innerHeight && getComputedStyle(el).visibility !== 'hidden'
+      const name = ((el as HTMLElement).innerText || el.getAttribute('aria-label') || el.getAttribute('title') || el.tagName.toLowerCase()).replace(/\s+/g, ' ').trim().slice(0, 30)
+      const now = [look(el), look(el.firstElementChild), look(el.parentElement)].join('#')
+      return { key: `${el.tagName}${(el as HTMLAnchorElement).href || ''}${name}${box.left},${box.top}`, visible, known: was !== undefined, changed: was !== undefined && was !== now, name }
+    }, i).catch(() => null)
+    if (!r || seen.has(r.key)) continue
+    seen.add(r.key)
+    if (!r.visible) { out.hidden++; continue }
+    if (!r.known) continue
+    out.checked++
+    if (r.changed) out.changed++
+    else if (out.unchanged.length < 4) out.unchanged.push(r.name)
+  }
+  await page.evaluate(() => {
+    ;(document.activeElement as HTMLElement | null)?.blur?.()
+    delete (window as any).__cxoFocus
+    window.scrollTo(0, 0)
+  }).catch(() => {})
+  await page.keyboard.press('Escape').catch(() => {})
+  return out
+}
+
+/**
+ * Dead ends, read from the store's own pages in the background (no tab): the page shown for a link
+ * that does not exist (404), and a search that finds nothing. For each, what the main part of the page
+ * offers: a search box, category links, products, a contact link, a spelling suggestion.
+ */
+export type DeadEndPage = {
+  status: number
+  wall: boolean
+  toHome: boolean
+  header: boolean
+  main: boolean
+  search: boolean
+  products: number
+  collections: number
+  contact: number
+  links: number
+  suggestion: boolean
+  noResultsText: boolean
+  app: string | null
+  text: string
+}
+export async function readDeadEnds(page: Page): Promise<{ notFound: DeadEndPage | null; noResults: DeadEndPage | null }> {
+  return page.evaluate(async () => {
+    const root = (((window as any).Shopify?.routes?.root as string | undefined) || '/').replace(/\/?$/, '/')
+    const WALL = /verify your browser|security check|just a moment|attention required|access denied|too many requests|checking your browser|captcha/i
+    const APP = /searchanise|boost-?(pfs|sd|commerce|ai)|bc-sf-filter|klevu|algolia|doofinder|findify|searchspring|fast-?simon|instantsearch|nosto|clerk\.io|wizzy|sparq|globo.{0,6}filter|ultimate.{0,10}search|rebuy/i
+    const get = async (path: string): Promise<DeadEndPage | null> => {
+      const ctl = new AbortController()
+      const timer = setTimeout(() => ctl.abort(), 8000)
+      try {
+        const r = await fetch(path, { redirect: 'follow', signal: ctl.signal, headers: { Accept: 'text/html' } })
+        const html = await r.text()
+        const doc = new DOMParser().parseFromString(html, 'text/html')
+        const title = (doc.title || '').trim()
+        const landed = new URL(r.url || path, location.href).pathname.replace(/\/$/, '')
+        const base: DeadEndPage = { status: r.status, wall: r.status === 429 || r.status === 403 || WALL.test(title) || WALL.test(html.slice(0, 3000)), toHome: r.redirected && (landed === '' || `${landed}/` === root), header: !!doc.querySelector('header, [role="banner"], #shopify-section-header, [class*="header-group" i], [id*="header" i]'), main: false, search: false, products: 0, collections: 0, contact: 0, links: 0, suggestion: false, noResultsText: false, app: (html.match(APP) || [null])[0], text: '' }
+        const main = doc.querySelector('main, [role="main"], #MainContent, #main, .main-content, #content')
+        if (!main) return base
+        // the main part only: a header or footer nested inside it does not count
+        main.querySelectorAll('header, footer, nav, [role="banner"], [role="contentinfo"], script, style, noscript, template').forEach((n) => n.remove())
+        const hrefs = (sel: string) => new Set(Array.from(main.querySelectorAll(sel)).map((a) => (a.getAttribute('href') || '').split(/[?#]/)[0]).filter(Boolean)).size
+        const text = (main.textContent || '').replace(/\s+/g, ' ').trim()
+        return {
+          ...base,
+          main: true,
+          search: !!main.querySelector('input[type="search"], input[name="q"], form[action*="/search"]'),
+          products: hrefs('a[href*="/products/"]'),
+          collections: hrefs('a[href*="/collections/"]'),
+          contact: hrefs('a[href^="mailto:"], a[href^="tel:"], a[href*="/pages/contact"], a[href*="wa.me"], a[href*="whatsapp"], a[href*="/contact"]'),
+          links: hrefs('a[href]'),
+          suggestion: /did you mean|meinten sie|vouliez-vous dire|quisiste decir|bedoelde je|intendevi/i.test(text),
+          noResultsText: /no results|no products|nothing (was )?found|0 results|no matches|couldn.t find|could not find|keine ergebnisse|aucun r[ée]sultat|sin resultados|geen resultaten|nessun risultato|inga resultat|ingen resultater/i.test(text),
+          text: text.slice(0, 160),
+        }
+      } catch {
+        return null
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+    const word = 'qzxvkjwq'
+    const [notFound, noResults] = await Promise.all([get(`${root}products/cxo-no-such-product-${Date.now().toString(36)}`), get(`${root}search?q=${word}&type=product`)])
+    return { notFound, noResults }
+  })
+}
+
+/**
+ * Text contrast, read from the open page: body text, prices and the add-to-cart button, each colour
+ * against the background really behind it. Text over a picture, a video or a gradient is skipped (its
+ * contrast cannot be read from the code), as are colours in formats we cannot read.
+ */
+export type ContrastGroup = { checked: number; low: number; worst: { text: string; ratio: number; need: number } | null }
+export type ContrastCheck = { body: ContrastGroup; price: ContrastGroup; button: ContrastGroup }
+export async function readContrast(page: Page): Promise<ContrastCheck> {
+  return page.evaluate(() => {
+    type C = [number, number, number, number]
+    const parse = (c: string): C | null => {
+      const m = c.match(/^rgba?\(([^)]+)\)$/)
+      if (!m) return null
+      const p = m[1].split(/[\s,/]+/).filter(Boolean).map(Number)
+      return p.length >= 3 && p.every((x) => !Number.isNaN(x)) ? [p[0], p[1], p[2], p[3] ?? 1] : null
+    }
+    const over = (top: C, under: C): C => [0, 1, 2].map((i) => top[i] * top[3] + under[i] * (1 - top[3])).concat(1) as C
+    const lum = (c: C) => {
+      const ch = c.slice(0, 3).map((v) => {
+        const s = v / 255
+        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4)
+      })
+      return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2]
+    }
+    const ratio = (a: C, b: C) => {
+      const [l1, l2] = [lum(a), lum(b)].sort((x, y) => y - x)
+      return (l1 + 0.05) / (l2 + 0.05)
+    }
+    // the colour behind an element: its own and its parents' backgrounds, stacked; null when a picture or gradient is involved
+    const backdrop = (el: Element): C | null => {
+      const layers: C[] = []
+      for (let n: Element | null = el; n; n = n.parentElement) {
+        const s = getComputedStyle(n)
+        if (s.backgroundImage !== 'none') return null
+        const c = parse(s.backgroundColor)
+        if (c === null) return null
+        if (c[3] > 0) layers.push(c)
+        if (c[3] >= 0.99) break
+      }
+      let bg: C = [255, 255, 255, 1]
+      for (const l of layers.reverse()) bg = over(l, bg)
+      return bg
+    }
+    // a picture or video under the text (a hero banner) makes the code's colours meaningless
+    const onPicture = (el: Element) => {
+      const r = el.getBoundingClientRect()
+      const x = r.left + Math.min(r.width / 2, 40), y = r.top + r.height / 2
+      if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return false
+      return document.elementsFromPoint(x, y).some((n) => /^(IMG|VIDEO|PICTURE|CANVAS|IFRAME)$/.test(n.tagName) && !el.contains(n))
+    }
+    const ownText = (el: Element) => Array.from(el.childNodes).filter((c) => c.nodeType === 3).map((c) => c.textContent || '').join(' ').replace(/\s+/g, ' ').trim()
+    const shown = (el: Element) => {
+      const r = el.getBoundingClientRect()
+      const s = getComputedStyle(el)
+      return r.width > 4 && r.height > 4 && s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0.5
+    }
+    const group = (): ContrastGroup => ({ checked: 0, low: 0, worst: null })
+    const out: ContrastCheck = { body: group(), price: group(), button: group() }
+    const measure = (g: ContrastGroup, el: Element, textEl: Element, text: string, bgEl: Element = el) => {
+      const s = getComputedStyle(textEl)
+      const fg = parse(s.color)
+      const bg = backdrop(bgEl)
+      if (!fg || !bg || onPicture(textEl)) return
+      const size = parseFloat(s.fontSize)
+      const need = size >= 24 || (size >= 18.66 && Number(s.fontWeight) >= 700) ? 3 : 4.5
+      const r = Math.round(ratio(over(fg, bg), bg) * 10) / 10
+      g.checked++
+      if (r < need) {
+        g.low++
+        if (!g.worst || r < g.worst.ratio) g.worst = { text: text.slice(0, 40), ratio: r, need }
+      }
+    }
+    const outside = (el: Element) => !el.closest('header, footer, nav, [role="banner"], [role="contentinfo"], [role="dialog"], [aria-hidden="true"], [class*="announcement" i]')
+    const struck = (el: Element) => !!el.closest('s, del, strike') || getComputedStyle(el).textDecorationLine.includes('line-through')
+    // body text: paragraphs and list items with a sentence in them
+    let n = 0
+    for (const el of Array.from(document.querySelectorAll('p, li, span, div, td, dd'))) {
+      if (n >= 40) break
+      const t = ownText(el)
+      if (t.length < 25 || !/[a-zà-ÿ]{3,}\s+[a-zà-ÿ]{3,}/i.test(t) || !outside(el) || !shown(el) || parseFloat(getComputedStyle(el).fontSize) > 22) continue
+      measure(out.body, el, el, t)
+      n++
+    }
+    // prices (not the struck-through "was" price)
+    const PRICE = /([$€£¥₹]|kr|zł|chf|sek|dkk|nok)\s?\d|\d[\d.,]*\s?([$€£]|kr|zł|chf)/i
+    n = 0
+    for (const el of Array.from(document.querySelectorAll('[class*="price" i] *, [class*="price" i]'))) {
+      if (n >= 10) break
+      const t = ownText(el)
+      if (!t || t.length > 30 || !PRICE.test(t) || struck(el) || !outside(el) || !shown(el)) continue
+      measure(out.price, el, el, t)
+      n++
+    }
+    // no "price" class (utility-class themes: skims.com, 15 Dec): short texts that are only a price
+    const ONLY = /^(from\s+)?([$€£¥₹]|rs\.?|kr|zł|chf)?\s?\d[\d.,\s]*\s?([$€£]|kr|zł|chf|usd|eur|gbp|inr)?$/i
+    for (const el of out.price.checked ? [] : Array.from(document.querySelectorAll('span, p, div, dd, strong, bdi'))) {
+      if (n >= 10) break
+      const t = ownText(el)
+      if (!t || t.length > 20 || !PRICE.test(t) || !ONLY.test(t) || struck(el) || !outside(el) || !shown(el)) continue
+      measure(out.price, el, el, t)
+      n++
+    }
+    // the add-to-cart button: its label's colour on the button's own background
+    for (const b of Array.from(document.querySelectorAll('form[action*="/cart/add"] [type="submit"], button[name="add"], [class*="add-to-cart" i]:is(button, a), [class*="addtocart" i]:is(button, a)')).slice(0, 3)) {
+      if ((b as HTMLButtonElement).disabled || !shown(b) || !outside(b)) continue
+      const label = [b, ...Array.from(b.querySelectorAll('*'))].find((x) => ownText(x).length >= 2)
+      if (!label) continue
+      measure(out.button, b, label, ownText(label), label)
+      break
+    }
+    return out
+  })
+}
+
+/**
+ * Review dates on the product page (Judge.me, Yotpo, Okendo, Stamped, Loox, Junip, Reviews.io and
+ * plain theme reviews): the dates the widgets print, as days ago. "03/04/2025" can be read two ways;
+ * both are kept so the rule only decides when both readings agree.
+ */
+export type ReviewDates = { app: string | null; framed: boolean; dates: number; newestDaysMin: number | null; newestDaysMax: number | null }
+export async function readReviewDates(page: Page): Promise<ReviewDates> {
+  return page.evaluate(() => {
+    const DAY = 86400000
+    const now = Date.now()
+    const html = document.documentElement.innerHTML.slice(0, 600000)
+    const apps: [string, RegExp][] = [['Judge.me', /jdgm|judge\.me/i], ['Yotpo', /yotpo/i], ['Okendo', /okendo|oke-/i], ['Stamped', /stamped\.io|stamped-/i], ['Loox', /loox/i], ['Junip', /junip/i], ['Reviews.io', /reviews\.io|reviewsio/i], ['Shopify reviews', /spr-review/i]]
+    // the app whose widget is on the page first: stores often load scripts of several apps (nuori.com
+    // carries Yotpo, Okendo and Loox code, but shows Junip reviews, 15 Dec)
+    const widgets: [string, string][] = [['Judge.me', '[class*="jdgm-rev" i]'], ['Yotpo', '[class*="yotpo-review" i]'], ['Okendo', '[class*="oke-review" i], [class*="oke-w-review" i]'], ['Stamped', '[class*="stamped-review" i]'], ['Junip', '[class*="junip-review" i]'], ['Loox', 'iframe[src*="loox.io"], [id*="looxReviews" i]'], ['Reviews.io', '[class*="reviewsio" i], [class*="R-ReviewsList" i]'], ['Shopify reviews', '.spr-review']]
+    const app = widgets.find(([, sel]) => document.querySelector(sel))?.[0] ?? apps.find(([, re]) => re.test(html))?.[0] ?? null
+    const framed = !!document.querySelector('iframe[src*="loox.io"], iframe[id*="loox" i]')
+    const boxes = Array.from(document.querySelectorAll('[class*="jdgm-rev" i], [class*="yotpo-review" i], [class*="oke-review" i], [class*="oke-w-review" i], [class*="stamped-review" i], [class*="junip" i], [class*="review" i], [id*="review" i]')).filter((b) => !b.closest('header, footer, nav'))
+    const ages: [number, number][] = []
+    const add = (lo: number, hi: number) => {
+      if (lo < -2 || hi < -2) return
+      ages.push([Math.max(0, lo), Math.max(0, hi)])
+    }
+    const days = (t: number) => (now - t) / DAY
+    const MON = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+    const parseText = (t: string) => {
+      t = t.toLowerCase()
+      const rel = t.match(/\b(\d+|an?|one)\s+(minute|hour|day|week|month|year)s?\s+ago\b/)
+      if (rel) {
+        const k = /^\d+$/.test(rel[1]) ? Number(rel[1]) : 1
+        const unit = { minute: 0, hour: 0, day: 1, week: 7, month: 30.4, year: 365 }[rel[2] as 'day']
+        return add(k * unit, k * unit)
+      }
+      if (/\b(today|yesterday)\b/.test(t)) return add(0, 1)
+      let m = t.match(/\b(20\d\d)-(\d\d)-(\d\d)/)
+      if (m) { const d = days(Date.UTC(+m[1], +m[2] - 1, +m[3])); return add(d, d) }
+      m = t.match(/\b([a-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(20\d\d)\b/) || null
+      if (m && MON.includes(m[1])) { const d = days(Date.UTC(+m[3], MON.indexOf(m[1]), +m[2])); return add(d, d) }
+      m = t.match(/\b(\d{1,2})\.?\s+([a-z]{3})[a-z]*\.?,?\s+(20\d\d)\b/)
+      if (m && MON.includes(m[2])) { const d = days(Date.UTC(+m[3], MON.indexOf(m[2]), +m[1])); return add(d, d) }
+      m = t.match(/\b(\d{1,2})[/.](\d{1,2})[/.](20\d\d|\d\d)\b/)
+      if (m) {
+        const y = m[3].length === 2 ? 2000 + +m[3] : +m[3]
+        const a = +m[1], b = +m[2]
+        const reads = [[a, b], [b, a]].filter(([mo, d]) => mo >= 1 && mo <= 12 && d >= 1 && d <= 31).map(([mo, d]) => days(Date.UTC(y, mo - 1, d))).filter((d) => d > -2)
+        if (reads.length) add(Math.min(...reads), Math.max(...reads))
+      }
+    }
+    const seen = new Set<Element>()
+    for (const box of boxes) {
+      for (const el of [box, ...Array.from(box.querySelectorAll('*'))]) {
+        if (seen.has(el) || ages.length > 60) continue
+        seen.add(el)
+        // dates in attributes: Judge.me's timestamp, <time datetime>, data-date
+        for (const a of ['data-content', 'datetime', 'data-date', 'data-created-at']) {
+          const v = el.getAttribute(a)
+          // the date part only: Judge.me writes "2026-11-25 10:00:00 UTC", which Date.parse refuses
+          const m = v?.match(/^(20\d\d)-(\d\d)-(\d\d)/)
+          if (m) { const d = days(Date.UTC(+m[1], +m[2] - 1, +m[3])); add(d, d) }
+        }
+        if (el.children.length === 0) {
+          const t = (el.textContent || '').trim()
+          if (t && t.length <= 40) parseText(t)
+        }
+      }
+    }
+    const round = (x: number | null) => (x === null ? null : Math.round(x))
+    return {
+      app,
+      framed,
+      dates: ages.length,
+      newestDaysMin: round(ages.length ? Math.min(...ages.map((a) => a[0])) : null),
+      newestDaysMax: round(ages.length ? Math.min(...ages.map((a) => a[1])) : null),
+    }
+  })
+}
+
+/**
+ * Collection pages, in a private window (desktop): press back after opening a product (same place in
+ * the list?), then click one filter (does the grid update without a full page reload, do chips show
+ * the active filter, does the panel stay open?).
+ */
+export type CollectionNav = {
+  back: { products: number; beforeY: number; afterY: number; samePlace: boolean; productsAfter: number; detail: string } | null
+  filter: { found: boolean; anyFilterUi: boolean; label: string; stayed: boolean; gridChanged: boolean; urlChanged: boolean; filterInUrl?: boolean; panelOpen: boolean; chips: boolean; detail: string } | null
+  ms: number
+}
+export async function measureCollectionNav(browser: LaunchedBrowser, url: string): Promise<CollectionNav> {
+  const t0 = Date.now()
+  const out: CollectionNav = { back: null, filter: null, ms: 0 }
+  let ctx: Awaited<ReturnType<LaunchedBrowser['createBrowserContext']>> | null = null
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+  const handles = (page: Page) => page.evaluate(() => {
+    const seen: string[] = []
+    for (const a of Array.from(document.querySelectorAll('a[href*="/products/"]')) as HTMLAnchorElement[]) {
+      if (a.closest('header, footer, nav, [role="dialog"], [class*="drawer" i], [class*="menu" i], [class*="recently" i]')) continue
+      const h = (a.pathname.split('/products/')[1] || '').split(/[/?#]/)[0]
+      if (h && !seen.includes(h)) seen.push(h)
+    }
+    return seen
+  }).catch(() => [] as string[])
+  const run = async () => {
+    ctx = await browser.createBrowserContext()
+    const page = await ctx.newPage()
+    await page.setViewport({ width: DESKTOP.width, height: DESKTOP.height })
+    await prepare(page)
+    await open(page, url)
+    await sleep(1200)
+    await cleanPage(page)
+    // ---- back button: scroll past the first screen, open the product in the middle, press back
+    const list = await handles(page)
+    if (list.length < 8) out.back = { products: list.length, beforeY: 0, afterY: 0, samePlace: false, productsAfter: list.length, detail: 'fewer than 8 products' }
+    else {
+      // past the first screen, with a product of the list in view: a product from the middle of the list,
+      // centred (a fixed 1.6 screens went past a short grid into the footer: theme-dawn-demo, 15 Dec)
+      await page.evaluate(() => {
+        const links = (Array.from(document.querySelectorAll('a[href*="/products/"]')) as HTMLAnchorElement[]).filter((a) => !a.closest('header, footer, nav, [role="dialog"], [class*="drawer" i], [class*="menu" i]') && a.getBoundingClientRect().width > 20)
+        const target = links[Math.min(links.length - 1, Math.max(0, Math.floor(links.length * 0.6)))]
+        if (target) target.scrollIntoView({ block: 'center' })
+        if (scrollY < innerHeight * 0.8) window.scrollTo(0, Math.round(innerHeight * 1.2))
+      }).catch(() => {})
+      await sleep(1500)
+      const pick = await page.evaluate(() => {
+        let best: { x: number; y: number; handle: string; top: number; d: number } | null = null
+        for (const a of Array.from(document.querySelectorAll('a[href*="/products/"]')) as HTMLAnchorElement[]) {
+          if (a.closest('header, footer, nav, [role="dialog"], [class*="drawer" i], [class*="menu" i]')) continue
+          // the nearest box around the link that holds an image (Dawn puts the link in an h3.card__heading)
+          let box: Element | null = a
+          for (let i = 0; box && i < 6 && !box.querySelector('img'); i++) box = box.parentElement
+          const img = box?.querySelector('img')
+          // the image's box, or the card's when the image reports no size (it fills its box through CSS:
+          // brightland.co images measure 0 wide, 15 Dec)
+          const ir = img?.getBoundingClientRect()
+          const r = ir && ir.width >= 60 && ir.height >= 60 ? ir : (box || a).getBoundingClientRect()
+          // its middle on screen is enough: tall cards (brightland.co, 440 px images) rarely fit whole
+          const mid = r.top + r.height / 2
+          if (r.width < 60 || r.height < 60 || mid < 100 || mid > innerHeight - 100) continue
+          const d = Math.abs(r.top + r.height / 2 - innerHeight / 2)
+          if (!best || d < best.d) {
+            document.querySelectorAll('[data-cxo-open]').forEach((x) => x.removeAttribute('data-cxo-open'))
+            a.setAttribute('data-cxo-open', '1')
+            best = { x: r.left + r.width / 2, y: r.top + r.height / 2, handle: (a.pathname.split('/products/')[1] || '').split(/[/?#]/)[0], top: r.top, d }
+          }
+        }
+        return best ? { ...best, scrollY: Math.round(scrollY) } : null
+      }).catch(() => null)
+      const before = await handles(page)
+      if (!pick) out.back = { products: before.length, beforeY: 0, afterY: 0, samePlace: false, productsAfter: before.length, detail: 'no product card in view after scrolling' }
+      else {
+        const listUrl = page.url()
+        // the product's own link, clicked: a quick-add layer over the picture can catch a click on the
+        // image (brightland.co, 15 Dec)
+        await Promise.all([page.waitForNavigation({ timeout: 12000, waitUntil: 'domcontentloaded' }).catch(() => null), page.evaluate(() => (document.querySelector('[data-cxo-open]') as HTMLElement | null)?.click()).catch(() => {})])
+        if (!/\/products\//.test(page.url())) out.back = { products: before.length, beforeY: pick.scrollY, afterY: pick.scrollY, samePlace: false, productsAfter: before.length, detail: 'clicking the card did not open the product page (quick view?)' }
+        else {
+          await sleep(1500)
+          await page.goBack({ waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => null)
+          await sleep(2500)
+          const after = await page.evaluate((handle: string) => {
+            const a = Array.from(document.querySelectorAll(`a[href*="/products/${handle}"]`)).map((x) => (x.querySelector('img') || x).getBoundingClientRect()).find((r) => r.width > 20)
+            return { y: Math.round(scrollY), top: a ? a.top : null }
+          }, pick.handle).catch(() => ({ y: 0, top: null as number | null }))
+          const afterList = await handles(page)
+          const back = page.url().split('#')[0] === listUrl.split('#')[0]
+          out.back = {
+            products: before.length,
+            beforeY: pick.scrollY,
+            afterY: after.y,
+            // the card where it was, or the page at the same scroll position (content loading above the
+            // grid can move the card while the shopper's place is unchanged: theme-dawn-demo, 15 Dec)
+            samePlace: back && ((after.top !== null && Math.abs(after.top - pick.top) < 250) || (pick.scrollY > 300 && Math.abs(after.y - pick.scrollY) < 100)),
+            productsAfter: afterList.length,
+            detail: back ? `the card we opened is ${after.top === null ? 'gone' : `${Math.round(after.top - pick.top)}px from where it was`}` : `back led to ${new URL(page.url()).pathname}`,
+          }
+        }
+      }
+    }
+    // ---- one filter: back at the top of the list (a fresh visit)
+    await open(page, url)
+    await sleep(1200)
+    await cleanPage(page)
+    const findOption = () => page.evaluate(() => {
+      // clickable for real: on screen, not inside a closed dropdown, and not covered (Dawn keeps its options
+      // in closed <details>; clicking where they sit hit something else: theme-dawn-demo, 15 Dec)
+      const visible = (el: Element | null) => {
+        if (!el || el.closest('details:not([open])')) return false
+        const r = el.getBoundingClientRect()
+        const s = getComputedStyle(el)
+        if (!(r.width > 4 && r.height > 4 && r.top >= 0 && r.bottom <= innerHeight && s.visibility !== 'hidden')) return false
+        const hit = document.elementFromPoint(r.left + Math.min(r.width / 2, 12), r.top + r.height / 2)
+        return !!hit && (hit === el || el.contains(hit) || hit.contains(el) || hit.closest('label') === el.closest('label'))
+      }
+      const inputs = Array.from(document.querySelectorAll('input[name^="filter."][type="checkbox"], input[name^="filter."][type="radio"]')) as HTMLInputElement[]
+      for (const i of inputs) {
+        if (i.disabled || i.checked) continue
+        const label = (i.id && document.querySelector(`label[for="${CSS.escape(i.id)}"]`)) || i.closest('label')
+        const target = visible(label) ? label : visible(i) ? i : null
+        // the first line only: themes repeat the name for screen readers ("In stock (28)\nIn stock (28 products)")
+        const text = ((label as HTMLElement | null)?.innerText || i.getAttribute('aria-label') || (i.closest('li') as HTMLElement | null)?.innerText || i.value || '').split('\n').map((x) => x.trim()).filter(Boolean)[0]?.replace(/\s+/g, ' ') || ''
+        if (/\(0\)/.test(text)) continue
+        if (target) {
+          const r = target.getBoundingClientRect()
+          return { x: r.left + Math.min(r.width / 2, 12), y: r.top + r.height / 2, text: text.slice(0, 30), visible: true }
+        }
+      }
+      const anyFilterUi = inputs.length > 0 || !!document.querySelector('[class*="facet" i], [class*="filter" i], [id*="filter" i], [data-filter]') || Array.from(document.querySelectorAll('button, summary, a')).some((b) => /^\s*(filter|filters|filtre|filtrer|filtern|filtro|filtros)\b/i.test((b as HTMLElement).innerText || ''))
+      return { x: 0, y: 0, text: '', visible: false, inputs: inputs.length, anyFilterUi }
+    }).catch(() => null)
+    let opt = await findOption()
+    if (opt && !opt.visible && (opt as { inputs?: number }).inputs) {
+      // the options sit in a closed group or a drawer: open the first closed group, or the "Filter" button
+      const opener = await page.evaluate(() => {
+        const inp = document.querySelector('input[name^="filter."]')
+        const det = inp?.closest('details:not([open])')
+        const sum = det?.querySelector('summary')
+        const btn = sum || Array.from(document.querySelectorAll('button, summary, a, [role="button"]')).find((b) => /^\s*(filter|filters|filter and sort|filter & sort|filtre|filtrer|filtern|filtro|filtros)\b/i.test((b as HTMLElement).innerText || '') && (b as HTMLElement).getBoundingClientRect().width > 4)
+        if (!btn) return null
+        const r = btn.getBoundingClientRect()
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+      }).catch(() => null)
+      if (opener) {
+        await page.mouse.click(opener.x, opener.y).catch(() => {})
+        await sleep(900)
+        opt = await findOption()
+        // a drawer may hold the groups closed too
+        if (opt && !opt.visible) {
+          const sum = await page.evaluate(() => {
+            const s = document.querySelector('input[name^="filter."]')?.closest('details:not([open])')?.querySelector('summary')
+            const r = s?.getBoundingClientRect()
+            return r && r.width > 4 ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null
+          }).catch(() => null)
+          if (sum) { await page.mouse.click(sum.x, sum.y).catch(() => {}); await sleep(700); opt = await findOption() }
+        }
+      }
+    }
+    if (!opt || !opt.visible) {
+      const ui = !!(opt as { anyFilterUi?: boolean } | null)?.anyFilterUi
+      out.filter = { found: false, anyFilterUi: ui, label: '', stayed: false, gridChanged: false, urlChanged: false, filterInUrl: false, panelOpen: false, chips: false, detail: ui ? 'filters seen, but no option we could click (a filter app?)' : 'no filters on the page' }
+      return
+    }
+    const urlBefore = page.url()
+    const gridBefore = (await handles(page)).slice(0, 12).join(',')
+    await page.evaluate(() => { (window as any).__cxoStay = 1 }).catch(() => {})
+    await page.mouse.click(opt.x, opt.y).catch(() => {})
+    // let the store update the grid, or reload the page
+    await sleep(1500)
+    await page.waitForNetworkIdle({ idleTime: 600, timeout: 6000 }).catch(() => {})
+    await sleep(800)
+    const after = await page.evaluate((label: string) => {
+      const visible = (el: Element | null) => {
+        if (!el) return false
+        const r = el.getBoundingClientRect()
+        const s = getComputedStyle(el)
+        return r.width > 4 && r.height > 4 && r.top < innerHeight && r.bottom > 0 && s.visibility !== 'hidden' && s.display !== 'none'
+      }
+      const stayed = (window as any).__cxoStay === 1
+      const opts = Array.from(document.querySelectorAll('input[name^="filter."]')).map((i) => (i.id && document.querySelector(`label[for="${CSS.escape(i.id)}"]`)) || i.closest('label') || i)
+      const panelOpen = opts.some(visible)
+      const key = label.replace(/\s*\(\d+\)\s*$/, '').toLowerCase().slice(0, 15)
+      const chipSel = 'facet-remove, [class*="active-facet" i], [class*="active-filter" i], [class*="facet-remove" i], [class*="filter-remove" i], [class*="remove-filter" i], [class*="selected-filter" i], [class*="applied-filter" i], [class*="filter-tag" i], [class*="facets__clear" i]'
+      const chips = Array.from(document.querySelectorAll(chipSel)).some(visible) || Array.from(document.querySelectorAll('a[href], button')).some((b) => visible(b) && !!key && ((b as HTMLElement).innerText || '').toLowerCase().includes(key) && /remove|clear|×|✕|x$/i.test(`${b.getAttribute('aria-label') || ''} ${(b as HTMLElement).innerText || ''} ${b.getAttribute('class') || ''}`))
+      return { stayed, panelOpen, chips }
+    }, opt.text).catch(() => ({ stayed: false, panelOpen: false, chips: false }))
+    const gridAfter = (await handles(page)).slice(0, 12).join(',')
+    out.filter = {
+      found: true,
+      anyFilterUi: true,
+      label: opt.text,
+      stayed: after.stayed,
+      gridChanged: gridAfter !== gridBefore,
+      urlChanged: page.url() !== urlBefore,
+      filterInUrl: /[?&]filter\./.test(page.url()),
+      panelOpen: after.panelOpen,
+      chips: after.chips,
+      detail: `clicked "${opt.text}"`,
+    }
+  }
+  try {
+    const p = run()
+    p.catch(() => {})
+    await Promise.race([p, sleep(45000)])
+  } catch {
+    /* whatever was measured stays */
+  } finally {
+    const c = ctx as { close: () => Promise<void> } | null
+    if (c) await Promise.race([c.close().catch(() => {}), sleep(3000)])
+  }
+  out.ms = Date.now() - t0
+  return out
 }
 
 /**
@@ -2457,7 +3036,9 @@ export async function measureLogin(pageUrl: string): Promise<{ kind: 'code' | 'p
         if (next.origin === origin || next.hostname.endsWith(new URL(origin).hostname.replace(/^www\./, ''))) { url = next.href; continue }
         return { kind: 'unknown', detail: `login redirects to ${next.hostname}` }
       }
-      if (r.status === 404) return { kind: 'none', detail: 'the store has no login page (404)' }
+      // no /account/login is not proof of no accounts: headless and custom stores log in elsewhere
+      // (bellroy.com, na-kd.com, 15 Dec), so it stays "couldn't check"
+      if (r.status === 404) return { kind: 'unknown', detail: 'no login page at /account/login (404): the store may log in at another address' }
       if (!r.ok) return { kind: 'unknown', detail: `login page answered ${r.status}` }
       const html = await r.text()
       // a bot check page is not a login page
@@ -2492,8 +3073,9 @@ export async function measureZoom(browser: LaunchedBrowser, url: string): Promis
     await cleanPage(page)
     await liftPopupHiding(page)
     await page.evaluate(() => window.scrollTo(0, 0)).catch(() => {})
-    // the main product image: the largest image in the first screen
-    const main = await page.evaluate(() => {
+    // the main product image: the largest image in the first screen. Stores that draw the gallery with
+    // JavaScript show it only after 1-4 s (bellroy.com, 15 Dec): look again for up to 6 s
+    const findMain = () => page.evaluate(() => {
       const imgs = (Array.from(document.querySelectorAll('img')) as HTMLImageElement[]).filter((i) => {
         const r = i.getBoundingClientRect()
         const st = getComputedStyle(i)
@@ -2505,6 +3087,11 @@ export async function measureZoom(browser: LaunchedBrowser, url: string): Promis
       const r = big.getBoundingClientRect()
       return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height }
     }).catch(() => null)
+    let main = await findMain()
+    for (let i = 0; !main && i < 6; i++) {
+      await new Promise((r) => setTimeout(r, 1000))
+      main = await findMain()
+    }
     if (!main) return { zoom: 'unclear' as const, detail: 'no main product image found in the first screen' }
     // what is on screen now: images and their shown size, and visible zoom/lightbox layers
     const snapshot = () => page.evaluate(() => {
@@ -2595,7 +3182,10 @@ export async function measureCardHover(page: Page): Promise<{ cards: { handle: s
       const handle = (a.pathname.split('/products/')[1] || '').split(/[/?#]/)[0]
       if (!handle || seen.has(handle)) return
       // the card: the link's nearest box that holds an image
-      const card = (a.querySelector('img') ? a : a.closest('li, article, [class*="card" i], [class*="product" i]')) as HTMLElement | null
+      // the card: the nearest box around the link that holds an image (on Dawn the link sits in an
+      // h3.card__heading, which matched "card" but holds no image: theme-dawn-demo, 15 Dec)
+      let card: HTMLElement | null = a
+      for (let i = 0; card && i < 6 && !card.querySelector('img'); i++) card = card.parentElement
       const img = card?.querySelector('img')
       if (!card || !img) return
       const r = img.getBoundingClientRect()
@@ -2636,15 +3226,34 @@ export async function measureCardHover(page: Page): Promise<{ cards: { handle: s
     await new Promise((r) => setTimeout(r, 900))
     const after = await visibleImages(i)
     const changed = after.some((k) => !before.includes(k)) || (before.length > 0 && !after.includes(before[0]) && after.length > 0)
-    const images = await page.evaluate(async (h: string) => {
+    const images = await page.evaluate(async (h: string, cardSrc: string) => {
       try {
         const root = ((window as any).Shopify?.routes?.root as string | undefined) || '/'
         const r = await fetch(`${root.replace(/\/?$/, '/')}products/${h}.js`)
-        return r.ok ? ((await r.json()).images || []).length : null
+        if (r.ok) return ((await r.json()).images || []).length
+        // no Shopify product data (a custom storefront: skims.com, 15 Dec): the product page's photos
+        // whose file name starts like the card's photo (same product code). Only 2 or more is trusted:
+        // a gallery that loads late shows fewer, never more.
+        const stem = (u: string) => (u.split('/').pop() || '').split('?')[0].replace(/\.[a-z]+$/i, '')
+        const card = stem(cardSrc)
+        if (card.length < 8) return null
+        const head = card.slice(0, Math.ceil(card.length * 0.6))
+        const base = location.pathname.split('/collections/')[0].replace(/\/$/, '')
+        const p = await fetch(`${base}/products/${h}`)
+        if (!p.ok) return null
+        const d = new DOMParser().parseFromString(await p.text(), 'text/html')
+        const files = new Set<string>()
+        for (const img of Array.from((d.querySelector('main') || d.body).querySelectorAll('img'))) {
+          for (const u of [img.getAttribute('src') || '', ...(img.getAttribute('srcset') || '').split(',').map((x) => x.trim().split(' ')[0])]) {
+            const f = stem(u).replace(/_\d+x\d*|_\d*x\d+|-\d+x\d+$/g, '')
+            if (f.startsWith(head)) files.add(f)
+          }
+        }
+        return files.size >= 2 ? files.size : null
       } catch {
         return null
       }
-    }, c.handle).catch(() => null)
+    }, c.handle, before[0] || '').catch(() => null)
     out.push({ handle: c.handle, images, changed })
   }
   await page.mouse.move(5, 5).catch(() => {})
@@ -3732,9 +4341,20 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
           cookieBanner = await readCookieBanner(mobile).catch(() => null)
         }
         // one screenshot of the phone's first screen WITH the banner, so the banner can be checked by eye
-        const bannerShot = cookieBanner?.found
+        let bannerShot = cookieBanner?.found
           ? await mobile.screenshot({ type: 'jpeg', quality: JPEG_QUALITY, encoding: 'base64' }).catch(() => null)
           : null
+        // not seen: the desktop visit (same cookies) may have closed it; look once from a fresh window
+        if (opts.extended && !cookieBanner?.found) {
+          const fresh = await Promise.race([
+            readCookieBannerFresh(browser, rawUrl).catch(() => null),
+            new Promise<null>((r) => setTimeout(() => r(null), 35000)),
+          ])
+          if (fresh?.banner?.found) {
+            cookieBanner = fresh.banner
+            bannerShot = fresh.shot
+          }
+        }
         const popup = await readPopup(mobile).catch(() => null)
         await cleanPage(mobile)
         await scrollForLazyContent(mobile)
@@ -3878,6 +4498,15 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
     // icon labels, videos with sound, order-tracking links: read from the page code (< 1 s)
     ;(facts as Record<string, unknown>).pageChecks = await readPageChecks(desktop).catch(() => null)
     if (opts.extended) {
+      // a 404 link and a search that finds nothing (two background fetches), and keyboard focus (15 Tab presses)
+      const cap = <T,>(p: Promise<T>, ms: number) => Promise.race([p, new Promise<null>((r) => setTimeout(() => r(null), ms))]).catch(() => null)
+      ;(facts as Record<string, unknown>).deadEnds = await cap(readDeadEnds(desktop), 10000)
+      ;(facts as Record<string, unknown>).focus = await cap(measureFocus(desktop), 12000)
+      // text contrast (body text, prices, add-to-cart button) and, on product pages, the review dates (< 1 s)
+      ;(facts as Record<string, unknown>).contrast = await cap(readContrast(desktop), 5000)
+      if (detectPageTypeFromUrl(finalUrl) === 'product') (facts as Record<string, unknown>).reviewDates = await cap(readReviewDates(desktop), 5000)
+    }
+    if (opts.extended) {
       // collection pages: a second image when a product card is hovered
       if (detectPageTypeFromUrl(finalUrl) === 'category') (facts as Record<string, unknown>).cardHover = await Promise.race([measureCardHover(desktop), new Promise<null>((r) => setTimeout(() => r(null), 15000))]).catch(() => null)
     }
@@ -3983,12 +4612,18 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
         })
       : null
     const zoomRun = zoomP ? (atcP ?? Promise.resolve(null)).then(() => measureZoom(browser, finalUrl)).catch(() => null) : null
+    // collection pages: press back after opening a product, and click one filter (private window, alongside the phone visit)
+    const navP = opts.extended && detectPageTypeFromUrl(finalUrl) === 'category' ? measureCollectionNav(browser, finalUrl).catch(() => null) : null
     await (mobileP ?? runMobile())
     if (zoomRun) {
       ;(facts as Record<string, unknown>).zoom = await zoomRun
       if (process.env.SCANV2_DEBUG) console.log('[zoom]', JSON.stringify((facts as Record<string, unknown>).zoom))
     }
     if (loginP) (facts as Record<string, unknown>).login = await loginP
+    if (navP) {
+      ;(facts as Record<string, unknown>).collectionNav = await navP
+      if (process.env.SCANV2_DEBUG) console.log('[collection nav]', JSON.stringify((facts as Record<string, unknown>).collectionNav))
+    }
     if (atcP) {
       const { tile: _tile, ...atc } = await atcP
       ;(facts as Record<string, unknown>).addToCartFeedback = atc

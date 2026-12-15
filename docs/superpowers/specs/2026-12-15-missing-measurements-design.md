@@ -90,16 +90,16 @@ ID is the stable key). Difficulty: 🟢 easy · 🟡 medium · 🔴 hard.
 | 1 | Add to cart: drawer or "Added" message | row 23 · `rec7y312t00iNPOu7` | Measured | 🟡 | **Built, tested** (7.3) |
 | 2 | Cart: checkout button changes on hover (desktop) | row 33 · `recGtf0uyLiIAUc8S` | Measured | 🔴 | Not started |
 | 3 | Cart on mobile: checkout button stays visible | row 32 · `recpH3iBChfoPDvl4` | AI + measured | 🔴 | Not started |
-| 4 | Search: suggestions after 2–3 letters | row 4 · `recPKeMkL99ewxiFu` | Measured | 🔴 | Not started |
+| 4 | Search: suggestions after 2–3 letters | row 4 · `recPKeMkL99ewxiFu` | Measured | 🔴 | Skipped: already Ready for Live by the AI (Lab 9/9 correct); a measured layer adds risk, not accuracy |
 | 5 | Search a category word from the menu | row 45 · `recgzCeCt88qIsOG2` | AI + measured | 🔴 | Not started |
 | 6 | Search results: grid, prices, filters | row 5 · `recWctdeyEyTRSFcU` (+ rows 43 `recabn64gTwNLfVr6`, 44 `recUUD0aehm1xJOs6`) | Measured / AI + measured | 🔴 | Not started |
-| 7 | Filter updates without a page reload | row 12 · `recXEoY42x4W6qMHr` | Measured | 🔴 | Not started |
-| 8 | Open a product, press back: same place | row 54 · `recyPpqNFeKRCelUJ` | Measured | 🔴 | Not started |
+| 7 | Filter updates without a page reload | row 12 · `recXEoY42x4W6qMHr` | Measured | 🔴 | Built (`measureCollectionNav`, private window: clicks one Shopify filter option; reload, grid change, chips, panel) · fake-page tested · store test pending |
+| 8 | Open a product, press back: same place | row 54 · `recyPpqNFeKRCelUJ` | Measured | 🔴 | Built (`measureCollectionNav`: scroll 1.6 screens, open the middle card, back; place and product count) · fake-page tested · store test pending |
 | 9 | Product image: can you zoom | row 17 · `reckvvOz1p1ZbqVVZ` | Measured | 🟡 | Built · fake-page tested · store test pending |
 | 10 | Product card: second image on hover (desktop) | row 53 · `recZUvxgGB6npoWxc` | Measured | 🟡 | Built · fake-page tested · store test pending |
 | 11 | Switch tab: tab title changes (desktop) | row 41 · `rec4FB41t10SPslqM` | Measured | 🟢 | Rule already existed (`probes.tabTitle`): check only |
-| 12 | 404 and "no results": a next step | row 6 · `rec2NXZ5QTVyDYSua` (+ rows 42 `recEwhpkC7Fpe6drp`, 49 `rec9lknItJPbEZ4Hf`) | Measured / AI + measured | 🔴 | Not started |
-| 13 | Press Tab: focus visible (desktop) | row 64 · `recvYVNn9bWckSevA` | Measured | 🟡 | Not started |
+| 12 | 404 and "no results": a next step | row 6 · `rec2NXZ5QTVyDYSua` (+ rows 42 `recEwhpkC7Fpe6drp`, 49 `rec9lknItJPbEZ4Hf`) | Measured / AI + measured | 🟢 | Built (`readDeadEnds`: a made-up product link + a nonsense search, fetched in the background; rules for all 3 rows) · fake-page tested · store test pending |
+| 13 | Press Tab: focus visible (desktop) | row 64 · `recvYVNn9bWckSevA` | Measured | 🟢 | Built (`measureFocus`: 15 Tab presses, look before vs focused) · fake-page tested · store test pending |
 | 14 | Cookie banner: size, accept/reject in one click | row 7 · `recqdZbBbXoGLLZYV` | AI + measured | 🟡 | Rule exists: check + add screen share |
 | 15 | Homepage slider (heroMotion) | row 11 · `recdhqkebQtRAqP4l` | AI + measured | 🟢 | Rule exists: check only |
 
@@ -110,13 +110,13 @@ ID is the stable key). Difficulty: 🟢 easy · 🟡 medium · 🔴 hard.
 | 16 | Product page: own title + meta description | row 72 · `rec9A2ytNFmDVzM40` | Measured | 🟢 | **Built, tested** (7.5) |
 | 17 | Structured data: shipping and returns | row 70 · `recJz9Awcl2ziJYy2` | Measured | 🟢 | **Built, tested** (7.4) |
 | 18 | Share image + title (Open Graph) | row 71 · `reccq6hbLRpKmxRqN` | Measured | 🟢 | Built · fake-page tested · store test pending |
-| 19 | Text contrast 4.5:1 | row 62 · `recLak6GbIWdNz9I6` | Measured | 🔴 | Not started |
+| 19 | Text contrast 4.5:1 | row 62 · `recLak6GbIWdNz9I6` | Measured | 🔴 | Built (`readContrast`: body text, prices, add-to-cart button vs the colour behind; text over pictures skipped) · fake-page tested · store test pending |
 | 20 | Pure black #000000 | row 40 · `recSs12TogM60Mf6w` | Measured | 🟢 | Rule exists: check only |
 | 21 | No video with sound on load | row 65 · `recU8E5qJOz0455dt` | Measured | 🟢 | Built · fake-page tested · store test pending |
-| 22 | Icon buttons have screen-reader labels | row 63 · `reco4YnNSMmq5oBep` | Measured | 🟢 | Built · fake-page tested · store test pending |
-| 23 | Login with an email code | row 47 · `recnN4ORFMdnLu75U` | Measured | 🟡 | Built · fake-page tested · store test pending |
-| 24 | "Track order" link in header, footer or help | row 46 · `recwUrPT3ImIW25Bj` | AI + measured | 🟢 | Built (clear link → pass, else AI) · store test pending |
-| 25 | Newest review under 3 months old | row 67 · `rec8XAYwontruAjn9` | AI + measured | 🟡 | Not started |
+| 22 | Icon buttons have screen-reader labels | row 63 · `reco4YnNSMmq5oBep` | Measured | 🟢 | Built · fixed 15 Dec (only icons on screen and not covered; kind from the label first; a logo no longer blocks a pass) · fake-page tested |
+| 23 | Login with an email code | row 47 · `recnN4ORFMdnLu75U` | Measured | 🟡 | Built · fixed 15 Dec (a missing /account/login is "couldn't check", not "no accounts") · fake-page tested |
+| 24 | "Track order" link in header, footer or help | row 46 · `recwUrPT3ImIW25Bj` | AI + measured | 🟢 | Built (clear link → pass, else AI) · fixed 15 Dec (whole words: "Sports" no longer matches) · fake-page tested |
+| 25 | Newest review under 3 months old | row 67 · `rec8XAYwontruAjn9` | AI + measured | 🟡 | Built (`readReviewDates`: widget dates, relative "x ago", ambiguous dd/mm read both ways) · fake-page tested · store test pending |
 | 26 | Ingredient / nutrition list readable | row 57 · `recOEOW9SVt4lVp8t` | AI + measured | 🔴 | Not started |
 
 ### 7.3 #1 Add to cart: drawer or "Added" message (built)
