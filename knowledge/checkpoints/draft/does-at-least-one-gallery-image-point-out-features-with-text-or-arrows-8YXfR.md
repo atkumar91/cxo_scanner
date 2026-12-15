@@ -6,7 +6,7 @@ Free scan: no
 
 ## Accuracy (lab)
 
-- 2/2 right (100%), 0 false fails, 14 unstable, 13 couldn't check
+- 2/3 right (67%), 1 false fails, 14 unstable, 13 couldn't check
 - Second judge: not run
 - Lab verdict: testing
 
@@ -62,4 +62,6 @@ Add one gallery image with 3 or 4 callouts (arrows or labels) on the product's k
 
 ## Lessons
 
+- 2026-12-15 · https://www.beardbrand.com/products/bold-fortune-aluminum-free-deodorant · you right, answer pass: TEST decision (QA of looks-wrong-flags)
+- 2026-12-15 · https://www.beardbrand.com/products/bold-fortune-aluminum-free-deodorant · note: TEST decision (QA of looks-wrong-flags)
 - 2026-11-09 · https://www.colourpop.com/products/me-again-lippie-pencil · note: image 5 here is showing features or benefits

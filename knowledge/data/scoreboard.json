@@ -132,14 +132,16 @@
  {
   "agree": 2,
   "area": "Gallery",
-  "falseFails": 0,
+  "falseFails": 1,
   "flips": 14,
   "id": "rec33A6aJXon8YXfR",
-  "labelled": 2,
+  "labelled": 3,
   "method": "AI on screenshots",
   "min": 5,
-  "mismatches": [],
-  "runs": 3,
+  "mismatches": [
+   "af205744-aaba-4e34-90ea-078f98ac38cb"
+  ],
+  "runs": 1,
   "secondAgree": 0,
   "secondLabelled": 0,
   "status": "Draft",

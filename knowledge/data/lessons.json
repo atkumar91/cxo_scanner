@@ -55,8 +55,25 @@
   ]
  },
  "rec33A6aJXon8YXfR": {
-  "decisions": [],
+  "decisions": [
+   {
+    "answer": "pass",
+    "at": "2026-12-15T07:28:33.811Z",
+    "scan": "af205744-aaba-4e34-90ea-078f98ac38cb",
+    "scanner": "fail",
+    "second": "",
+    "url": "https://www.beardbrand.com/products/bold-fortune-aluminum-free-deodorant",
+    "why": "TEST decision (QA of looks-wrong-flags)",
+    "winner": "you",
+    "you": "pass"
+   }
+  ],
   "notes": [
+   {
+    "at": "2026-12-15T07:21:38.562Z",
+    "note": "TEST decision (QA of looks-wrong-flags)",
+    "url": "https://www.beardbrand.com/products/bold-fortune-aluminum-free-deodorant"
+   },
    {
     "at": "2026-11-09T07:25:34.297Z",
     "note": "image 5 here is showing features or benefits",

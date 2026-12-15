@@ -2251,6 +2251,22 @@
  },
  {
   "answers": {
+   "rec33A6aJXon8YXfR": {
+    "label": "pass",
+    "mode": "review",
+    "note": "TEST decision (QA of looks-wrong-flags)",
+    "reason": "None of the 3 gallery images feature text callouts, labels, or arrows highlighting product features or ingredients.",
+    "scanner": "fail"
+   }
+  },
+  "createdAt": "2026-12-15T07:21:38.562Z",
+  "id": "af205744-aaba-4e34-90ea-078f98ac38cb",
+  "niche": "Beauty and skincare",
+  "source": "test",
+  "url": "https://www.beardbrand.com/products/bold-fortune-aluminum-free-deodorant"
+ },
+ {
+  "answers": {
    "recy4v2IJlY07COSY": {
     "label": "pass",
     "mode": "review",
