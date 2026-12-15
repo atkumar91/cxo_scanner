@@ -1,0 +1,137 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Label faster flow</title><style>
+:root{--bg:#f6f5f1;--surface:#ffffff;--text:#1d1d1b;--muted:#6b6a64;--border:#e3e1d9;--accent:#3c5bd6;--ok:#1f7a4d;--okbg:#e6f4ec;--warn:#8a5a00;--warnbg:#fbf0d9;--todo:#6b6a64;--todobg:#efeee9;--node:#ffffff;--line:#8a8880}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#141413;--surface:#1e1e1c;--text:#ecebe6;--muted:#a3a29b;--border:#33322e;--accent:#8ea2ff;--ok:#7fd3a5;--okbg:#17301f;--warn:#f0c46a;--warnbg:#33290f;--todo:#a3a29b;--todobg:#2a2a27;--node:#262624;--line:#77766f}}
+:root[data-theme="dark"]{--bg:#141413;--surface:#1e1e1c;--text:#ecebe6;--muted:#a3a29b;--border:#33322e;--accent:#8ea2ff;--ok:#7fd3a5;--okbg:#17301f;--warn:#f0c46a;--warnbg:#33290f;--todo:#a3a29b;--todobg:#2a2a27;--node:#262624;--line:#77766f}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--text)}
+body{font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif;padding:32px 16px 64px}
+main{max-width:1120px;margin:0 auto;display:flex;flex-direction:column;gap:28px}
+header h1{font-size:30px;letter-spacing:-.02em;margin:0 0 6px}
+.meta{color:var(--muted);font-size:13px}.meta a{color:var(--accent)}
+.lede{max-width:780px;margin:10px 0 0}
+section>h2{font-size:20px;margin:0 0 4px;letter-spacing:-.01em}
+section>p.sub{color:var(--muted);margin:0 0 14px;font-size:14px}
+.panel{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:18px;overflow-x:auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:14px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.card h3{margin:0;font-size:16px;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.num{font:600 12px ui-monospace,Menlo,monospace;color:var(--muted)}
+.chip{font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;white-space:nowrap}
+.ok{background:var(--okbg);color:var(--ok)}.warn{background:var(--warnbg);color:var(--warn)}.todo{background:var(--todobg);color:var(--todo)}
+.card p{margin:0;font-size:14px}.files{font:12px ui-monospace,Menlo,monospace;color:var(--muted);word-break:break-word}
+.mini{overflow-x:auto;border-top:1px dashed var(--border);padding-top:8px}
+ul.plain{margin:0;padding-left:18px}ul.plain li{margin:4px 0}
+.legend{display:flex;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--muted);align-items:center}
+.mermaid{display:flex;justify-content:center}
+.mermaid svg{max-width:100%;height:auto}
+.mini .mermaid svg{max-height:230px;width:auto}
+.panel .mermaid svg{min-width:0}
+footer{color:var(--muted);font-size:12px}
+</style></head><body><main>
+<header><h1>Label faster and better</h1>
+<div class="meta">Branch <code>feat/label-faster</code> · ClickUp <a href="https://app.clickup.com/t/123yxub0t8u">5 | Label faster and better</a> · 14 Dec 2026 · Handoff: <code>docs/superpowers/handoffs/2026-12-14-label-faster-handoff.md</code></div>
+<p class="lede">Labelling in the lab gets keys with a required reason for Unsure, opens on the screenshots a checkpoint is about, lets a second person calibrate against Louis without touching his labels, puts Measured checkpoints first, and measures the time per label. The referee model is Louis's (his comment) and not here.</p></header>
+<section><h2>How it flows</h2><p class="sub">From the queue to a label, and where each label goes.</p>
+<div class="legend"><span class="chip ok">built and tested</span><span class="chip warn">built, not run live yet</span><span>blue outline: outside service · grey: stored data</span></div>
+<div class="panel" style="margin-top:10px"><pre class="mermaid">flowchart TB
+  subgraph L1 [1 · Pick what to label]
+    direction LR
+    Q[Queue&lt;br/&gt;Measured first · median s per label]:::ok --&gt; P[Label page&lt;br/&gt;opens on the checkpoint]
+  end
+  subgraph L2 [2 · Look at the right part]
+    direction LR
+    SI[(Seen in / Page area&lt;br/&gt;from Airtable)]:::ext --&gt; FT[focusTiles&lt;br/&gt;top or footer first]:::ok --&gt; W[Show the whole page&lt;br/&gt;one click]
+  end
+  subgraph L3 [3 · Label with keys]
+    direction LR
+    K{P · F · N · U}:::ok
+    K --&gt;|U| R[One line why&lt;br/&gt;required]:::ok
+  end
+  subgraph L4 [4 · Where it goes]
+    direction LR
+    LL[(labels/scan&lt;br/&gt;Louis, counted)]:::store
+    CL[(calib/name/scan&lt;br/&gt;second labeller, never counted)]:::store
+    T[(timing/scan&lt;br/&gt;first label only)]:::store
+    UL[Unsure list&lt;br/&gt;for Louis]:::ok
+    CP[Calibration page&lt;br/&gt;90% over 3 stores]:::ok
+  end
+  P --&gt; FT
+  W --&gt; K
+  FT --&gt; K
+  K --&gt;|normal| LL
+  K --&gt;|?as=name| CL
+  K --&gt; T
+  R --&gt; UL
+  CL --&gt; CP
+  LL --&gt; CP
+  T --&gt; Q
+
+classDef ok fill:transparent,stroke:#2e9a62,stroke-width:2px;
+classDef warn fill:transparent,stroke:#c98a12,stroke-width:2px,stroke-dasharray:5 3;
+classDef ext fill:transparent,stroke:#7d8cd6,stroke-width:1.5px;
+classDef store fill:transparent,stroke:#8a8880,stroke-width:1.5px;
+</pre></div></section>
+<section><h2>Each task</h2><p class="sub">Six tasks from the plan, plus the review fixes. Steps 1 and 2 of the ticket are human work this supports.</p><div class="grid"><article class="card"><h3><span class="num">1</span>Pure labelling rules <span class="chip ok">11 tests</span></h3>
+<p>Keys, Unsure reason, unsure list, screenshot focus, calibration agreement, queue order, timing.</p><p class="files">lib/lab/labelling.ts</p>
+<div class="mini"><pre class="mermaid">flowchart LR
+ k[key] --&gt; a[keyAction]:::ok --&gt; l[label]
+classDef ok fill:transparent,stroke:#2e9a62,stroke-width:2px;
+classDef warn fill:transparent,stroke:#c98a12,stroke-width:2px,stroke-dasharray:5 3;
+classDef ext fill:transparent,stroke:#7d8cd6,stroke-width:1.5px;
+classDef store fill:transparent,stroke:#8a8880,stroke-width:1.5px;
+</pre></div></article><article class="card"><h3><span class="num">2</span>Unsure with a reason <span class="chip warn">seen in cmux, not used</span></h3>
+<p>U (S kept) asks for one line why; /lab/unsure lists them for Louis (251 old ones without reasons).</p><p class="files">app/lab/[id]/page.tsx · app/api/lab/unsure · app/lab/unsure</p>
+<div class="mini"><pre class="mermaid">flowchart LR
+ u[U] --&gt; n[reason]:::ok --&gt; s[(skip)]:::store --&gt; l[Unsure list]
+classDef ok fill:transparent,stroke:#2e9a62,stroke-width:2px;
+classDef warn fill:transparent,stroke:#c98a12,stroke-width:2px,stroke-dasharray:5 3;
+classDef ext fill:transparent,stroke:#7d8cd6,stroke-width:1.5px;
+classDef store fill:transparent,stroke:#8a8880,stroke-width:1.5px;
+</pre></div></article><article class="card"><h3><span class="num">3</span>Zoom <span class="chip ok">checked in cmux</span></h3>
+<p>Desktop and mobile open on the screenshots Seen in names; the rest behind one click.</p><p class="files">app/api/lab/scans/[id] · app/lab/[id]/page.tsx · focusTiles</p>
+<div class="mini"><pre class="mermaid">flowchart LR
+ s[Seen in] --&gt; f[focusTiles]:::ok --&gt; t[1 of 6 shown]
+classDef ok fill:transparent,stroke:#2e9a62,stroke-width:2px;
+classDef warn fill:transparent,stroke:#c98a12,stroke-width:2px,stroke-dasharray:5 3;
+classDef ext fill:transparent,stroke:#7d8cd6,stroke-width:1.5px;
+classDef store fill:transparent,stroke:#8a8880,stroke-width:1.5px;
+</pre></div></article><article class="card"><h3><span class="num">4</span>Calibration <span class="chip warn">read-only checked</span></h3>
+<p>?as=name labels blind into its own set, never Louis's; compare page; no Delete, no way out to Louis's labels.</p><p class="files">app/api/lab/calibration · app/lab/calibration · labels and scans routes</p>
+<div class="mini"><pre class="mermaid">flowchart LR
+ a[?as=name]:::ok --&gt; c[(calib/)]:::store --&gt; p[compare 90%]
+classDef ok fill:transparent,stroke:#2e9a62,stroke-width:2px;
+classDef warn fill:transparent,stroke:#c98a12,stroke-width:2px,stroke-dasharray:5 3;
+classDef ext fill:transparent,stroke:#7d8cd6,stroke-width:1.5px;
+classDef store fill:transparent,stroke:#8a8880,stroke-width:1.5px;
+</pre></div></article><article class="card"><h3><span class="num">5</span>Measured first, timing <span class="chip warn">no timings yet</span></h3>
+<p>Queue puts Measured first; the first label of each checkpoint is timed; median this week vs before.</p><p class="files">app/api/lab/queue · app/lab/queue · timing/</p>
+<div class="mini"><pre class="mermaid">flowchart LR
+ l[first label] --&gt; t[(timing/)]:::store --&gt; m[median s]:::warn
+classDef ok fill:transparent,stroke:#2e9a62,stroke-width:2px;
+classDef warn fill:transparent,stroke:#c98a12,stroke-width:2px,stroke-dasharray:5 3;
+classDef ext fill:transparent,stroke:#7d8cd6,stroke-width:1.5px;
+classDef store fill:transparent,stroke:#8a8880,stroke-width:1.5px;
+</pre></div></article><article class="card"><h3><span class="num">6</span>Review fixes <span class="chip ok">tested + cmux</span></h3>
+<p>Stale save losing Unsure in queue mode, deep link applied once, calibration safety, first-label timing.</p><p class="files">see handoff §10</p>
+<div class="mini"><pre class="mermaid">flowchart LR
+ r[review] --&gt; f[fixes]:::ok
+classDef ok fill:transparent,stroke:#2e9a62,stroke-width:2px;
+classDef warn fill:transparent,stroke:#c98a12,stroke-width:2px,stroke-dasharray:5 3;
+classDef ext fill:transparent,stroke:#7d8cd6,stroke-width:1.5px;
+classDef store fill:transparent,stroke:#8a8880,stroke-width:1.5px;
+</pre></div></article></div></section>
+<section><h2>Still to do</h2><div class="panel"><ul class="plain"><li>Human work: label blind from the queue; calibrate on 3 stores with Louis (?as=name), reach 90%.</li><li>Measure: the speed line fills as labels come in; compare after a week.</li><li>First real labels with the new UI (writes to the shared lab bucket).</li><li>Pull request; Louis merges. Merge notes with the other lab branches: handoff §7.</li></ul></div></section>
+<footer>Diagrams are drawn by Mermaid 10.9.1 from text in this file (needs the network once to load it). Source of truth: the specs, plan and handoff named above.</footer>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js" integrity="sha384-WmdflGW9aGfoBdHc4rRyWzYuAjEmDwMdGdiPNacbwfGKxBW/SO6guzuQ76qjnSlr" crossorigin="anonymous"></script>
+<script>
+(function(){
+  var dark = document.documentElement.dataset.theme === 'dark' || (document.documentElement.dataset.theme !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  var css = getComputedStyle(document.documentElement);
+  var v = function(n){return css.getPropertyValue(n).trim()};
+  mermaid.initialize({startOnLoad:true, securityLevel:'strict', theme:'base', flowchart:{curve:'basis', htmlLabels:true, padding:12},
+    themeVariables:{darkMode:dark, fontFamily:'-apple-system,BlinkMacSystemFont,Segoe UI,Inter,sans-serif', fontSize:'14px',
+      primaryColor:v('--node'), primaryTextColor:v('--text'), primaryBorderColor:v('--line'), lineColor:v('--line'),
+      secondaryColor:v('--okbg'), tertiaryColor:v('--bg'), clusterBkg:v('--bg'), clusterBorder:v('--border'), edgeLabelBackground:v('--surface')}});
+})();
+</script></body></html>

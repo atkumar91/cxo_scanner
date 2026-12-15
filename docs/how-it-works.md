@@ -174,8 +174,13 @@ flowchart TD
 
 - Storage: Supabase bucket `test-scans` (screenshots, evidence, answers, labels). Only test scans send
   their lab id back to the results page (a lab id there means test mode: everything unlocked).
-- Pages (all need `?key=LAB_KEY`): `/scan/lab`, `/scan/lab/<id>`, `/scan/lab/queue`, `/scan/lab/disputes`,
+- Pages (all need `?key=LAB_KEY`): `/scan/lab`, `/scan/lab/<id>`, `/scan/lab/queue`, `/scan/lab/disputes`, `/scan/lab/unsure`, `/scan/lab/calibration`,
   `/scan/lab/review`, `/scan/lab/drafts`, `/scan/admin/leads`, `/scan/admin/prospects`.
+- Labelling (`lib/lab/labelling.ts`): keys P pass · F fail · N not relevant · U unsure (one-line reason required,
+  listed for Louis on `/scan/lab/unsure`) · ← →. Desktop and mobile screenshots open on the part the checkpoint's
+  "Seen in" names (top of page or footer), the rest one click away. The queue puts Measured checkpoints first and
+  shows the median time per label (`timing/<scan>`). A second labeller calibrates with `/scan/lab/<scan>?as=<name>`
+  (blind, saved to `calib/<name>/<scan>`, never counted); `/scan/lab/calibration?as=<name>` compares with Louis.
 - Cost per scan (both judges) is shown in the lab.
 
 ## 8. Prospects (outbound, Louis only)

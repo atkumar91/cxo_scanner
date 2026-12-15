@@ -44,6 +44,10 @@ Archived records are ignored like Off.
 write "Scanner status" (and "Check method" for audit) back to Airtable (`app/api/lab/promote`).
 Rule of thumb used so far: promote to Live once it's right on the test stores, keep Draft otherwise.
 
+Labelling: label blind from the Airtable rules, one checkpoint across stores in the queue (Measured first: 3 stores
+and they go Live). Not sure? U, with one line why: it lands on `/lab/unsure` for Louis. A new labeller first labels 3
+stores Louis labelled, with `?as=<name>`, and checks `/lab/calibration?as=<name>` (90%+ to label alone).
+
 ## Test stores
 32 stores the full report was run on (Nov 2026): `docs/test-stores.csv`, with the last outcome and known issues.
 Open a report: `https://cxo.studio/scan/report?id=<report id>`.

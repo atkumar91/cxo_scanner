@@ -9,10 +9,15 @@
 import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ExampleCrop } from './ExampleCrop'
+import { canSaveUnsure, focusTiles, keyAction, shouldTime, validLabeller } from '@/lib/lab/labelling'
+
+/** ?as=<name>: a second labeller calibrating against Louis (their own labels, always blind). */
+const calibratingAs = () => (typeof window === 'undefined' ? null : validLabeller(new URLSearchParams(window.location.search).get('as')))
+const asParam = () => { const a = calibratingAs(); return a ? `&as=${a}` : '' }
 import { api } from '@/lib/base'
 
 type Label = 'pass' | 'fail' | 'na' | 'skip'
-type Checkpoint = { id: string; title: string; blindCheck?: boolean; status?: string; device?: string; pass?: string; fail?: string; na?: string; nicheNotes?: string; pageTypeIds?: string[]; area?: string; method?: string; skip?: 'measured' | 'niche' }
+type Checkpoint = { id: string; title: string; seenIn?: string[]; blindCheck?: boolean; status?: string; device?: string; pass?: string; fail?: string; na?: string; nicheNotes?: string; pageTypeIds?: string[]; area?: string; method?: string; skip?: 'measured' | 'niche' }
 type Answer = { id: string; answer: string; reason: string; coveredByShopify?: boolean; rule?: string; seen?: string[]; by?: string; second?: { answer: string; reason: string } }
 type Scan = {
   id: string
@@ -51,9 +56,10 @@ const BUTTONS: { label: Label; word: string; key: string; fg: string; bg: string
   { label: 'pass', word: 'Pass', key: 'P', fg: 'var(--result-pass-fg)', bg: 'var(--result-pass-bg)' },
   { label: 'fail', word: 'Fail', key: 'F', fg: 'var(--result-fail-fg)', bg: 'var(--result-fail-bg)' },
   { label: 'na', word: 'Not relevant', key: 'N', fg: 'var(--text)', bg: 'var(--surface-muted)' },
-  { label: 'skip', word: "Can't tell", key: 'S', fg: 'var(--text-muted)', bg: 'var(--surface-muted)' },
+  // Unsure (stored as skip, left out of accuracy): needs one line why, goes to Louis's list (/lab/unsure)
+  { label: 'skip', word: 'Unsure', key: 'U', fg: 'var(--text-muted)', bg: 'var(--surface-muted)' },
 ]
-const WORD: Record<string, string> = { pass: 'Pass', fail: 'Fail', na: 'Not relevant', skip: "Can't tell", unknown: "Couldn't check" }
+const WORD: Record<string, string> = { pass: 'Pass', fail: 'Fail', na: 'Not relevant', skip: 'Unsure', unknown: "Couldn't check" }
 const tabOf = (label: string): Tab =>
   /CHECKOUT/.test(label) ? 'checkout' : /^gallery overview/.test(label) ? 'gallery' : /MENU opened/.test(label) ? 'menu' : /cart (view|page)|CART PAGE|cart drawer|header AFTER|EMPTY cart/i.test(label) ? 'cart' : /^mobile/i.test(label) ? 'mobile' : 'desktop'
 /** Cart tab: the empty cart first, then the cart with one item, the cart page, the header last. */
@@ -76,12 +82,19 @@ export default function LabScan({ params }: { params: { id: string } }) {
   // ?queue=1&cp=rec…: label this one checkpoint across stores; each label moves on to the next store
   const [queue, setQueue] = useState<{ cp: string; left: number; total: number } | null>(null)
   const saveTimer = useRef<number>(0)
+  // Unsure waits for its one-line reason (lib/lab/labelling.ts canSaveUnsure)
+  const [asking, setAsking] = useState(false)
+  const noteRef = useRef<HTMLTextAreaElement>(null)
+  // time per label: from showing a checkpoint to labelling it, sent with the next save (not in calibration)
+  const shownAt = useRef(Date.now())
+  const pendingTimings = useRef<Record<string, number>>({})
 
   const load = useCallback(
     (reveal: boolean, k: string, keepLabels = false) => {
       const qs = new URLSearchParams()
       if (k) qs.set('key', k)
-      if (reveal) qs.set('reveal', '1')
+      if (reveal && !calibratingAs()) qs.set('reveal', '1')
+      if (calibratingAs()) qs.set('as', calibratingAs()!)
       return fetch(api(`/lab/scans/${params.id}?${qs}`))
         .then(async (r) => (r.ok ? r.json() : Promise.reject(new Error((await r.json().catch(() => ({})))?.error || String(r.status)))))
         .then((raw: Scan) => {
@@ -115,8 +128,8 @@ export default function LabScan({ params }: { params: { id: string } }) {
   useEffect(() => {
     const q = new URLSearchParams(window.location.search)
     const k = q.get('key') || ''
-    const c = q.get('compare') === '1'
-    let m: LabelMode = q.get('mode') === 'blind' ? 'blind' : 'review'
+    const c = q.get('compare') === '1' && !calibratingAs()
+    let m: LabelMode = q.get('mode') === 'blind' || calibratingAs() ? 'blind' : 'review'
     if (!q.get('mode')) {
       try {
         if (localStorage.getItem('lab-mode') === 'blind') m = 'blind'
@@ -162,15 +175,22 @@ export default function LabScan({ params }: { params: { id: string } }) {
     else if (cp.device === 'Desktop only') setTab('desktop')
   }, [cp])
 
+  /** The label times waiting to be sent; emptied as they go (the server caps them at 5 minutes). */
+  const takeTimings = () => {
+    const t = pendingTimings.current
+    pendingTimings.current = {}
+    return t
+  }
+
   const persist = useCallback(
     (next: Record<string, Label>, nextNotes: Record<string, string>, nextModes: Record<string, LabelMode>) => {
       window.clearTimeout(saveTimer.current)
       setSaved('saving')
       saveTimer.current = window.setTimeout(() => {
-        fetch(api(`/lab/labels/${params.id}${key ? `?key=${encodeURIComponent(key)}` : ''}`), {
+        fetch(api(`/lab/labels/${params.id}?${key ? `key=${encodeURIComponent(key)}` : ''}${asParam()}`), {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ labels: next, notes: nextNotes, modes: nextModes }),
+          body: JSON.stringify({ labels: next, notes: nextNotes, modes: nextModes, timings: takeTimings() }),
         })
           .then((r) => setSaved(r.ok ? 'saved' : 'error'))
           .catch(() => setSaved('error'))
@@ -187,10 +207,14 @@ export default function LabScan({ params }: { params: { id: string } }) {
       setLabels(next)
       setModes(nextModes)
       setDisagree(false)
+      if (shouldTime(labels[cp.id], !!calibratingAs())) pendingTimings.current[cp.id] = Date.now() - shownAt.current
       if (queue && cp.id === queue.cp) {
+        // a pending debounced save (e.g. from typing the Unsure reason) holds the old labels: cancel it, this PUT has everything
+        window.clearTimeout(saveTimer.current)
         setSaved('saving')
-        const qk = key ? `?key=${encodeURIComponent(key)}` : ''
-        fetch(api(`/lab/labels/${params.id}${qk}`), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ labels: next, notes, modes: nextModes }) })
+        // calibration (?as=) saves the second labeller's set, never Louis's
+        const qk = `?${key ? `key=${encodeURIComponent(key)}` : ''}${asParam()}`
+        fetch(api(`/lab/labels/${params.id}${qk}`), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ labels: next, notes, modes: nextModes, timings: takeTimings() }) })
           .then(async (r) => {
             if (!r.ok) throw new Error(String(r.status))
             setSaved('saved')
@@ -198,7 +222,7 @@ export default function LabScan({ params }: { params: { id: string } }) {
             if (key) qs.set('key', key)
             const d = await fetch(api(`/lab/queue?${qs}`)).then((x) => x.json())
             const nextScan = (d.scans as { id: string; label: string | null }[]).find((x) => !x.label && x.id !== params.id)
-            window.location.href = nextScan ? `/scan/lab/${nextScan.id}?cp=${queue.cp}&queue=1${key ? `&key=${encodeURIComponent(key)}` : ''}` : `/scan/lab/queue${key ? `?key=${encodeURIComponent(key)}` : ''}`
+            window.location.href = nextScan ? `/scan/lab/${nextScan.id}?cp=${queue.cp}&queue=1${key ? `&key=${encodeURIComponent(key)}` : ''}${asParam()}` : `/scan/lab/queue?${key ? `key=${encodeURIComponent(key)}` : ''}${asParam()}`
           })
           .catch(() => setSaved('error'))
         return
@@ -216,26 +240,53 @@ export default function LabScan({ params }: { params: { id: string } }) {
     persist(labels, next, modes)
   }
 
+  /** Unsure: saved at once when the reason is already there, else the note field asks for it first. */
+  const unsure = useCallback(() => {
+    if (!cp) return
+    if (canSaveUnsure(notes[cp.id])) return setLabel('skip')
+    setAsking(true)
+    window.setTimeout(() => noteRef.current?.focus(), 0)
+  }, [cp, notes, setLabel])
+
+  // the rest of the page's screenshots stay folded until asked for, per checkpoint
+  const [wholePage, setWholePage] = useState(false)
+  useEffect(() => { setAsking(false); setWholePage(false); shownAt.current = Date.now() }, [cp?.id])
+
+  // a link to one checkpoint (#rec…, from the Unsure list or calibration): open the page on it
+  // once per scan: reloads (mode switch, refreshed images) must not jump back
+  const hashApplied = useRef('')
+  useEffect(() => {
+    if (!scan || hashApplied.current === scan.id) return
+    hashApplied.current = scan.id
+    const at = scan.checkpoints.findIndex((c) => c.id === window.location.hash.slice(1))
+    if (at >= 0) setI(at)
+  }, [scan])
+
   useEffect(() => {
     if (compare) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || ['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName)) return
-      const k = e.key.toLowerCase()
-      const b = BUTTONS.find((x) => x.key.toLowerCase() === k)
-      if (k === 'a' && shown && ai) setLabel(ai.answer as Label)
-      else if (k === 'd' && shown) setDisagree(true)
-      else if (b) setLabel(b.label)
-      else if (e.key === 'ArrowRight') setI((n) => Math.min(n + 1, (scan?.checkpoints.length || 1) - 1))
-      else if (e.key === 'ArrowLeft') setI((n) => Math.max(n - 1, 0))
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      const act = keyAction(e.key, { typing: ['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName), aiShown: !!(shown && ai) })
+      if (!act) return
+      e.preventDefault()
+      if (act === 'accept') setLabel(ai!.answer as Label)
+      else if (act === 'disagree') setDisagree(true)
+      else if (act === 'unsure') unsure()
+      else if (act === 'next') setI((n) => Math.min(n + 1, (scan?.checkpoints.length || 1) - 1))
+      else if (act === 'prev') setI((n) => Math.max(n - 1, 0))
+      else setLabel(act)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [compare, setLabel, scan, shown, ai])
+  }, [compare, setLabel, scan, shown, ai, unsure])
 
   const images = useMemo(() => {
     const list = (scan?.images || []).filter((img) => tabOf(img.label) === tab)
     return tab === 'cart' ? [...list].sort((a, b) => cartRank(a.label) - cartRank(b.label)) : list
   }, [scan, tab])
+  // desktop and mobile: open on the screenshots the checkpoint is about ("Seen in", else its page area)
+  const focus = useMemo(() => (tab === 'desktop' || tab === 'mobile') && cp ? focusTiles(images.map((x) => x.label), cp.seenIn, cp.area) : { focus: images.map((_, n) => n), rest: [] as number[] }, [images, tab, cp])
+  const shownImages = useMemo(() => (wholePage ? images : focus.focus.map((n) => images[n])), [images, focus, wholePage])
   const done = scan ? scan.checkpoints.filter((c) => labels[c.id]).length : 0
   const q = key ? `?key=${encodeURIComponent(key)}` : ''
 
@@ -280,11 +331,12 @@ export default function LabScan({ params }: { params: { id: string } }) {
         <div className="flex flex-wrap items-center gap-2 rounded-[var(--radius-md)] bg-[var(--surface-muted)] px-3 py-2 text-sm text-[var(--text)]">
           <b>Labelling one checkpoint across stores.</b>
           <span className="text-[var(--text-muted)]">{queue.left} more {queue.left === 1 ? 'store' : 'stores'} to go after this one. Your label saves and opens the next store.</span>
-          <Link href={`/lab/queue${q}`} className="ml-auto underline">Pick another checkpoint</Link>
+          <Link href={`/lab/queue?${key ? `key=${encodeURIComponent(key)}` : ''}${asParam()}`} className="ml-auto underline">Pick another checkpoint</Link>
         </div>
       )}
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <Link href={`/lab${q}`} className="text-sm text-[var(--text-muted)] hover:underline">← Lab</Link>
+        {/* calibrating: back to the calibration page, never into Louis's lab (its links would label as Louis) */}
+        <Link href={calibratingAs() ? `/lab/calibration?${key ? `key=${encodeURIComponent(key)}` : ''}${asParam()}` : `/lab${q}`} className="text-sm text-[var(--text-muted)] hover:underline">{calibratingAs() ? '← Calibration' : '← Lab'}</Link>
         <h1 className="min-w-0 flex-1 truncate font-[family-name:var(--font-display)] text-2xl font-bold tracking-[-0.02em]">
           <a href={scan.url} target="_blank" rel="noreferrer" className="hover:underline">{host}</a>
         </h1>
@@ -294,7 +346,7 @@ export default function LabScan({ params }: { params: { id: string } }) {
           {scan.cartKind ? ` · cart: ${scan.cartKind}` : ''}
         </span>
         <span className="text-sm font-semibold">{done}/{scan.checkpoints.length} labelled</span>
-        <button
+        {!calibratingAs() && <button
           type="button"
           className="text-sm text-[var(--text-muted)] hover:underline"
           onClick={async () => {
@@ -304,8 +356,11 @@ export default function LabScan({ params }: { params: { id: string } }) {
           }}
         >
           Delete
-        </button>
-        {!compare && (
+        </button>}
+        {calibratingAs() && (
+          <span className="rounded-[var(--radius-pill)] bg-[var(--result-pass-bg)] px-3 py-1 text-[13px] font-semibold text-[var(--result-pass-fg)]">Calibration labels as {calibratingAs()}: Louis&apos;s labels are not changed</span>
+        )}
+        {!compare && !calibratingAs() && (
           <div role="group" aria-label="Labelling mode" className="inline-flex gap-0.5 rounded-[var(--radius-pill)] bg-[var(--surface-muted)] p-[3px]">
             {(['review', 'blind'] as const).map((m) => (
               <button key={m} type="button" aria-pressed={mode === m} onClick={() => switchMode(m)} className={`rounded-[var(--radius-pill)] px-3 py-1 text-[13px] font-semibold ${mode === m ? 'bg-[var(--surface)] text-[var(--text)] shadow-[var(--shadow-xs)]' : 'text-[var(--text-muted)]'}`}>
@@ -327,7 +382,7 @@ export default function LabScan({ params }: { params: { id: string } }) {
           </button>
         )}
         {compare && second && second !== 'running' && <span className="text-xs text-[var(--text-muted)]">{second}</span>}
-        {compare ? (
+        {calibratingAs() ? null : compare ? (
           <button type="button" className="cxo-btn cxo-btn-ghost" onClick={() => setCompare(false)}>Back to labelling</button>
         ) : (
           <button type="button" className="cxo-btn cxo-btn-primary" onClick={openCompare}>
@@ -397,7 +452,7 @@ export default function LabScan({ params }: { params: { id: string } }) {
                   <button
                     key={b.label}
                     type="button"
-                    onClick={() => setLabel(b.label)}
+                    onClick={() => (b.label === 'skip' ? unsure() : setLabel(b.label))}
                     className="flex items-center justify-between rounded-[var(--radius-md)] border px-3 py-2.5 text-sm font-semibold transition-colors"
                     style={{ borderColor: on ? b.fg : 'var(--border)', background: on ? b.bg : 'var(--surface)', color: on ? b.fg : 'var(--text)' }}
                   >
@@ -408,6 +463,7 @@ export default function LabScan({ params }: { params: { id: string } }) {
               })}
             </div>
             )}
+            <p className="text-[11px] text-[var(--text-muted)]">Keys: P pass · F fail · N not relevant · U unsure · ← → move</p>
             <div className="flex justify-between text-sm">
               <button type="button" disabled={i === 0} onClick={() => setI(i - 1)} className="text-[var(--text-muted)] hover:underline disabled:opacity-40">← Previous</button>
               <button
@@ -422,13 +478,22 @@ export default function LabScan({ params }: { params: { id: string } }) {
               </button>
             </div>
             <label className="flex flex-col gap-1.5 text-xs text-[var(--text-muted)]">
-              Note on the definition (optional)
+              {asking ? <b className="text-[var(--text)]">Why are you unsure? One line, it goes to Louis. Enter saves, Esc cancels.</b> : 'Note on the definition (optional)'}
               <textarea
+                ref={noteRef}
                 value={notes[cp.id] || ''}
                 onChange={(e) => setNote(e.target.value)}
+                onKeyDown={(e) => {
+                  if (!asking) return
+                  if (e.key === 'Escape') { e.preventDefault(); setAsking(false) }
+                  else if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault()
+                    if (canSaveUnsure(notes[cp.id])) { setAsking(false); setLabel('skip') }
+                  }
+                }}
                 rows={2}
                 maxLength={1000}
-                placeholder="e.g. the definition asks for two benefits, one is enough here because…"
+                placeholder={asking ? 'e.g. the rule says "visible", the badge only shows on hover' : 'e.g. the definition asks for two benefits, one is enough here because…'}
                 className="resize-y rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)] outline-none focus:border-[var(--border-strong)]"
               />
             </label>
@@ -464,9 +529,14 @@ export default function LabScan({ params }: { params: { id: string } }) {
               images.length === 0 && <p className="text-sm text-[var(--text-muted)]">No {tab === 'menu' ? 'menu' : tab} screenshots for this scan.</p>
             )}
             <div className="flex flex-col gap-3">
-              {images.map((img) => (
+              {shownImages.map((img) => (
                 <ExampleCrop key={img.url} img={img} checkpointId={cp.id} checkpointTitle={cp.title} store={host} labKey={key} mobile={/^mobile/i.test(img.label)} onBroken={refreshImages} />
               ))}
+              {!wholePage && focus.rest.length > 0 && (
+                <button type="button" onClick={() => setWholePage(true)} className="self-start rounded-[var(--radius-md)] border border-[var(--border)] px-3 py-2 text-sm text-[var(--text-muted)] hover:text-[var(--text)]">
+                  Show the whole page ({focus.rest.length} more screenshot{focus.rest.length === 1 ? '' : 's'})
+                </button>
+              )}
             </div>
           </section>
         </div>
