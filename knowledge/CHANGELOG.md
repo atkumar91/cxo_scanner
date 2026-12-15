@@ -3,6 +3,21 @@
 What changed, why, and how to undo it. Newest first. Rules, accuracy and lessons per checkpoint are in
 `knowledge/checkpoints/` (nightly snapshot); this file is for decisions about the engine and the offer.
 
+## 14 Dec 2026: weekly accuracy email (branch `feat/weekly-accuracy-email`, not merged)
+
+ClickUp subtask 9 (subtask 8 skipped: done for the paid report, per Louis's comment). Specs:
+`docs/superpowers/specs/2026-12-14-weekly-email-*.md`.
+
+- **Why:** nobody should have to open the lab to know what changed.
+- **What:** every Monday 07:00 UTC, info@cxo.studio gets: Ready for Live (agreement, stores, a Promote link),
+  Back to Draft (Live under 90% or unstable), Most flagged this week (once the flags feature is merged), totals
+  Live / Draft / Off and the pooled accuracy of Live checkpoints. `GET /scan/api/lab/weekly?dry=1&key=…` shows it
+  without sending.
+- **Promote in 2 clicks, no key in the email:** each link carries a signature that can only promote that one
+  checkpoint to Live, for 8 days; it opens the Drafts page on a card with "Promote to Live". Nothing goes Live by
+  itself.
+- **Undo:** remove the cron line in `vercel.json`, or revert the branch.
+
 ## 8 Dec 2026: launch on LinkedIn
 
 ### Paid report hidden from the public

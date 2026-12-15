@@ -11,6 +11,10 @@
     {
       "path": "/scan/api/followups/run",
       "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/scan/api/lab/weekly",
+      "schedule": "0 7 * * 1"
     }
   ],
   "rewrites": [

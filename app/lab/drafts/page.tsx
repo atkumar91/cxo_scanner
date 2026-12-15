@@ -4,6 +4,7 @@
 // checkpoint (Promote, Fix, Keep draft, Drop) and a note. Decisions are saved in Airtable; Claude
 // carries them out. Mismatches (scanner vs your label) open in the grid.
 import Link from 'next/link'
+import { PromoteCard } from './PromoteCard'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api } from '@/lib/base'
 import { HINTS, NO_CAPTURE, PARKED } from './hints'
@@ -39,6 +40,8 @@ const host = (u: string) => {
 
 export default function DraftsReview() {
   const [key, setKey] = useState('')
+  // a Promote link from the weekly accuracy email: ?checkpoint=…&exp=…&t=… (signed, no lab key needed)
+  const [link, setLink] = useState<{ checkpoint: string; exp: string; t: string } | null>(null)
   const [items, setItems] = useState<Item[] | null>(null)
   const [acc, setAcc] = useState<Map<string, Acc>>(new Map())
   const [error, setError] = useState('')
@@ -49,8 +52,13 @@ export default function DraftsReview() {
   const q = useCallback((k: string) => (k ? `?key=${encodeURIComponent(k)}` : ''), [])
 
   useEffect(() => {
-    const k = new URLSearchParams(window.location.search).get('key') || ''
+    const sp = new URLSearchParams(window.location.search)
+    const k = sp.get('key') || ''
     setKey(k)
+    const cp = sp.get('checkpoint') || ''
+    if (cp) setLink({ checkpoint: cp, exp: sp.get('exp') || '', t: sp.get('t') || '' })
+    // without the key the page can't load the drafts: the email link shows its own card only
+    if (!k && cp) return
     const get = (p: string) => fetch(api(p + q(k))).then(async (r) => (r.ok ? r.json() : Promise.reject(new Error((await r.json().catch(() => ({})))?.error || String(r.status)))))
     Promise.all([get('/lab/drafts'), get('/lab/scans')])
       .then(([d, s]) => {
@@ -89,12 +97,28 @@ export default function DraftsReview() {
 
   const decided = (items || []).filter((x) => x.decision).length
 
+  // bring the linked checkpoint into view once the list is there
+  useEffect(() => {
+    if (!link?.checkpoint || !items) return
+    document.getElementById(link.checkpoint)?.scrollIntoView({ block: 'center' })
+  }, [link, items])
+
+  if (link && !key)
+    return (
+      <main className="min-h-dvh bg-[var(--bg)]">
+        <div className="mx-auto flex max-w-[720px] flex-col gap-6 px-[var(--gutter)] py-10">
+          <PromoteCard checkpoint={link.checkpoint} labKey="" exp={link.exp} t={link.t} />
+        </div>
+      </main>
+    )
+
   return (
     <main className="min-h-dvh bg-[var(--bg)]">
       <div className="mx-auto flex max-w-[1100px] flex-col gap-6 px-[var(--gutter)] py-6">
         <Link href={`/lab${q(key)}`} className="text-sm text-[var(--text-muted)] underline">
           ← Lab
         </Link>
+        {link && <PromoteCard checkpoint={link.checkpoint} labKey={key} exp={link.exp} t={link.t} />}
         <header className="flex flex-col gap-2">
           <h1 className="font-[family-name:var(--font-display)] text-[length:var(--text-2xl)] font-bold leading-tight text-[var(--text)]">Draft checkpoints review</h1>
           <p className="text-sm leading-relaxed text-[var(--text-muted)]">
@@ -139,7 +163,7 @@ export default function DraftsReview() {
                     const hint = HINTS[it.id]
                     const isOpen = !!open[it.id]
                     return (
-                      <li key={it.id} className="overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)]">
+                      <li key={it.id} id={it.id} className={`overflow-hidden rounded-[var(--radius-lg)] border bg-[var(--surface)] ${link?.checkpoint === it.id ? 'border-2 border-[var(--result-pass-fg)]' : 'border-[var(--border)]'}`}>
                         <div className="flex flex-wrap items-start gap-3 p-4 max-[560px]:flex-col">
                           <button type="button" onClick={() => setOpen((o) => ({ ...o, [it.id]: !o[it.id] }))} className="flex min-w-0 flex-1 flex-col gap-1 text-left" aria-expanded={isOpen}>
                             <span className="text-[15px] font-semibold leading-snug text-[var(--text)]">{it.title}</span>
