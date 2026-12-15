@@ -19,6 +19,9 @@ const CATEGORY_PAGE_TYPE_ID = 'recpwt9mnrffkte9i'
 const CART_PAGE_TYPE_ID = 'recdyiscpsbfrbbha'
 // ...and opens the first step of checkout. Test scans only until these checkpoints are labelled.
 const CHECKOUT_PAGE_TYPE_ID = 'recokhtzh3nxsqnmb'
+// The homepage scan also runs a search (a category word from the menu, and a nonsense word), so the
+// search checkpoints run there. Test scans only until they are labelled: no Live checkpoint uses it yet.
+const SEARCH_PAGE_TYPE_ID = 'rec8fe5eggrxarbu5'
 
 /** Check methods the scanner cannot do on its own: they stay in the paid audit. */
 const NOT_SCANNABLE_METHODS = new Set(['Manual (audit only)', 'Customer upload'])
@@ -43,7 +46,7 @@ function normalizeId(id: string): string {
 export function getRequiredPageTypeIds(pageType: UrlPageType, opts: ScanSelectionOptions = {}): string[] {
   const ids =
     pageType === 'homepage'
-      ? [GENERAL_PAGE_TYPE_ID, HOME_PAGE_TYPE_ID]
+      ? [GENERAL_PAGE_TYPE_ID, HOME_PAGE_TYPE_ID, ...(opts.includeDrafts ? [SEARCH_PAGE_TYPE_ID] : [])]
       : pageType === 'product'
         ? [GENERAL_PAGE_TYPE_ID, PRODUCT_PAGE_TYPE_ID, CART_PAGE_TYPE_ID, ...(opts.includeDrafts || opts.includeCheckout ? [CHECKOUT_PAGE_TYPE_ID] : [])]
         : pageType === 'category'

@@ -487,6 +487,98 @@ export const MEASURED: Record<string, Measure> = {
     return null
   },
 
+  // Desktop cart: does the checkout button react on hover and show a pointer? (measured in the open cart)
+  recGtf0uyLiIAUc8S: (_ev, f) => {
+    const h = f.checkoutHover as import('./capture').CheckoutHover | null | undefined
+    if (!h) return null
+    const where = h.where === 'drawer' ? 'cart drawer' : 'cart page'
+    const pointer = h.cursor === 'pointer'
+    if (h.changes.length && pointer) return { answer: 'pass', evidence: `Hovering the "${h.label}" button in the ${where} visibly changes it and shows a pointer cursor.` }
+    if (!h.changes.length) return { answer: 'fail', evidence: `Hovering the "${h.label}" button in the ${where} changes nothing: same colour, border and shadow${pointer ? '' : ', and the cursor stays an arrow'}.` }
+    return { answer: 'fail', evidence: `The "${h.label}" button in the ${where} changes on hover, but the cursor stays an arrow instead of a pointer.` }
+  },
+
+  // Phone cart: does the checkout button stay on screen while the cart scrolls? (one item in the cart)
+  recpH3iBChfoPDvl4: (ev) => {
+    const c = (ev.mobileFacts as F)?.cartCheckout as import('./capture').MobileCartCheckout | null | undefined
+    if (!c) return null
+    const where = c.where === 'drawer' ? 'cart drawer' : 'cart page'
+    if (c.visibleAtStart && c.stays) return { answer: 'pass', evidence: `On a phone, the "${c.label}" button stays on screen while the ${where} scrolls.` }
+    if (c.fits) return { answer: 'pass', evidence: `On a phone, the whole ${where} fits on one screen with the "${c.label}" button in view.` }
+    if (!c.visibleAtStart && !c.stays) return { answer: 'fail', evidence: `On a phone, the "${c.label}" button is ${c.belowPx}px below the first screen of the ${where} and does not stay in view: shoppers scroll past the items to find it.` }
+    return null
+  },
+
+  // Search: does a category word from the store's own menu find that category's products?
+  recgzCeCt88qIsOG2: (_ev, f) => {
+    const small = smallCatalog(f, 20)
+    if (small) return small
+    const s = f.search as import('./capture').SearchCheck | null | undefined
+    if (!s || s.wall || (s.status !== null && s.status >= 400)) return null
+    if (!s.results) {
+      // only a store's own search page that says it found nothing: a search app or a custom storefront
+      // may draw its results with a script we did not see (skims.com, 15 Dec)
+      if (s.app || !s.shopify || !s.noResultsText) return null
+      return { answer: 'fail', evidence: `A search for "${s.word}", a category in the store's own menu, returns no products.` }
+    }
+    if (s.inCategory === null || s.checkedFirst < 3) return null
+    const share = s.inCategory / s.checkedFirst
+    if (share >= 0.5) return { answer: 'pass', evidence: `A search for "${s.word}" (a category in the menu) finds the right products: ${s.inCategory} of the first ${s.checkedFirst} results are in that category.` }
+    if (share <= 0.2) return { answer: 'fail', evidence: `A search for "${s.word}" (a category in the menu) mostly returns other products: only ${s.inCategory} of the first ${s.checkedFirst} results are in that category.` }
+    return null
+  },
+
+  // Search results: products as cards (image, name, price), products before pages and articles
+  recabn64gTwNLfVr6: (_ev, f) => {
+    const small = smallCatalog(f, 20)
+    if (small) return small
+    const s = f.search as import('./capture').SearchCheck | null | undefined
+    if (!s || s.wall || !s.results || s.results < 3) return null
+    if (s.withImage / s.results <= 0.2) return { answer: 'fail', evidence: `Search results for "${s.word}" are a text list: ${s.withImage} of ${s.results} results show a picture.` }
+    if (s.pagesFirst) return { answer: 'fail', evidence: `Search results for "${s.word}" list pages or blog posts before the products.` }
+    if (s.withImage / s.results >= 0.8 && s.withPrice / s.results >= 0.8) return { answer: 'pass', evidence: `Search results for "${s.word}" show products as cards with a picture and a price (${s.withPrice} of ${s.results}${s.withRating ? `, ${s.withRating} with a rating` : ''}), products first.` }
+    return null
+  },
+
+  // Search results: at least one filter and a sort control, on desktop and on a phone
+  recUUD0aehm1xJOs6: (_ev, f) => {
+    const small = smallCatalog(f, 30)
+    if (small) return small
+    const s = f.search as import('./capture').SearchCheck | null | undefined
+    if (!s || s.wall || !s.results) return null
+    const count = Math.max(s.total ?? 0, s.results)
+    if (count < 12) return { answer: 'na', evidence: `A broad search ("${s.word}") returns ${count} results: few enough to look through without filters.` }
+    if (s.filters && s.sort && s.mobileFilters && s.mobileSort) return { answer: 'pass', evidence: `Search results for "${s.word}" can be filtered and sorted, on desktop and on a phone.` }
+    if (!s.filters && !s.sort) return s.app ? null : { answer: 'fail', evidence: `Search results for "${s.word}" (${count} products) have no filters and no sorting.` }
+    if (s.mobileFilters === false && s.mobileSort === false) return { answer: 'fail', evidence: `Search results for "${s.word}" can be filtered or sorted on desktop, but not on a phone.` }
+    return null
+  },
+
+  // Search results look like a category page: card grid with prices, sort and filters, also on a phone
+  recWctdeyEyTRSFcU: (ev, f) => {
+    const cards = MEASURED.recabn64gTwNLfVr6(ev, f)
+    if (cards?.answer !== 'pass') return cards
+    const controls = MEASURED.recUUD0aehm1xJOs6(ev, f)
+    if (controls?.answer === 'fail') return { answer: 'fail', evidence: `Search results show product cards, but: ${controls.evidence.charAt(0).toLowerCase()}${controls.evidence.slice(1)}` }
+    if (controls?.answer === 'pass') return { answer: 'pass', evidence: `${cards.evidence} ${controls.evidence}` }
+    if (controls?.answer === 'na') return cards
+    return null
+  },
+
+  // Product page: full ingredient list or nutrition / supplement facts, as text (tabs count) or a sharp zoomable image
+  recOEOW9SVt4lVp8t: (_ev, f) => {
+    const r = f.ingredients as import('./capture').Ingredients | null | undefined
+    if (!r) return null
+    if (r.fullText) return { answer: 'pass', evidence: r.items >= 6 ? `The full ingredient list is on the page as text ("${r.heading}", ${r.items} ingredients).` : `The ingredient list is on the page as text ("${r.heading}": ${r.snippet.slice(0, 80)}).` }
+    if (r.nutrition) return { answer: 'pass', evidence: `The nutrition or supplement facts are on the page as text ("${r.heading}").` }
+    const zoom = (f.zoom as { zoom?: string } | null | undefined)?.zoom
+    if (r.image && r.image.file >= 1000 && (zoom === 'hover' || zoom === 'lightbox')) return { answer: 'pass', evidence: `The ingredient label is a sharp image (${r.image.file}px wide) that can be zoomed.` }
+    if (r.image && r.image.file > 0 && r.image.file < 600 && !r.heading) return { answer: 'fail', evidence: `The ingredients are only in an image ${r.image.file}px wide: too small to read.` }
+    if (r.keyOnly) return { answer: 'fail', evidence: 'The page lists only "key ingredients", not the full ingredient list.' }
+    // nothing found: the product may have no ingredients (tools, accessories): the model decides
+    return null
+  },
+
   // Does the page give Google its shipping and returns details (structured data)? (JSON-LD or microdata,
   // on the product's offer or on the store). Airtable: pass with both, fail with neither, not relevant
   // without product data; only one of the two is left open ("could not check") until that case is decided.
@@ -778,13 +870,12 @@ export const MEASURED: Record<string, Measure> = {
 
   // Search checkpoints on small stores: with under 20 products the whole range fits in the menu
   ...Object.fromEntries(
-    // (recEwhpkC7Fpe6drp, the no-results page, has its own rule above: it checks the catalog size first)
-    ['recjEVPpCRkdi17EE', 'recHkGvsYH1vmYzwt', 'recPKeMkL99ewxiFu', 'rec9YqyUjHjIYlVIH', 'recWctdeyEyTRSFcU', 'recabn64gTwNLfVr6', 'recgzCeCt88qIsOG2'].map((id) => [
+    // (the no-results page and the search-test checkpoints have their own rules above: they check the catalog size first)
+    ['recjEVPpCRkdi17EE', 'recHkGvsYH1vmYzwt', 'recPKeMkL99ewxiFu', 'rec9YqyUjHjIYlVIH'].map((id) => [
       id,
       (_ev: Evidence, f: F) => smallCatalog(f, 20),
     ]),
   ),
-  recUUD0aehm1xJOs6: (_ev: Evidence, f: F) => smallCatalog(f, 30),
 
   // Is good navigational feedback provided (active state)? The header link to this page must LOOK different.
   recB9iXaHpr1wLOzT: (_ev: Evidence, f: F) => {

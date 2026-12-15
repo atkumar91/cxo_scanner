@@ -3618,6 +3618,413 @@ async function cartTest(page: Page): Promise<{ note: string; tile?: Tile }> {
  * Open the cart from the header (one item is already in it) and capture what opens:
  * a cart drawer, or the cart page when the icon links there. Undefined when no cart control is found.
  */
+/** Checkout button words in the cart (EN, NL, DE, FR, ES, IT, SV, PL). Express buttons (Shop Pay, PayPal) are not it. */
+const CHECKOUT_WORDS = /^(secure\s+)?check ?out\b|^proceed to (check ?out|payment)|^go to check ?out|^continue to check ?out|^afrekenen|^bestellen\b|^zur kasse|^passer (la |à la )?commande|^commander|^valider (mon |le )?panier|^finalizar (compra|pedido)|^tramitar|^procedi (all'ordine|al checkout)|^vai alla cassa|^till kassan|^kassa\b|^przejdź do kasy|^zamawiam/i
+
+/** Marks the cart's checkout button with data-cxo-co and returns where it is; null when there is none. */
+async function markCheckout(page: Page) {
+  return page
+    .evaluate((src: string) => {
+      const WORDS = new RegExp(src, 'i')
+      // the first line only ("Checkout | Subtotal £24" → "Checkout")
+      const label = (el: Element) => ((el as HTMLElement).innerText || (el as HTMLInputElement).value || el.getAttribute('aria-label') || '').trim().split(/\n|\s\|\s|\|/)[0].replace(/\s+/g, ' ').trim()
+      const shown = (el: Element) => {
+        const r = el.getBoundingClientRect()
+        const s = getComputedStyle(el)
+        return r.width >= 60 && r.height >= 24 && s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0.3 && r.right > 0 && r.left < innerWidth
+      }
+      const cands = Array.from(document.querySelectorAll('button, a[href], input[type="submit"], [role="button"]')).filter((el) => {
+        const t = label(el)
+        // express buttons (Shop Pay, PayPal...) are not the checkout button: by name, class or a ?payment= link,
+        // and a logo-only button has no text (brightland.co's "shop-pay-button", 15 Dec)
+        const href = el.getAttribute('href') || ''
+        if (/shop[\s_-]?pay|paypal|apple[\s_-]?pay|google[\s_-]?pay|g[\s_-]?pay|klarna|afterpay|amazon|express/i.test(`${t} ${el.getAttribute('class') || ''} ${el.id}`) || /[?&]payment=/.test(href)) return false
+        if (!t) return false
+        return (WORDS.test(t) || el.getAttribute('name') === 'checkout' || /\/checkout(\/|\?|$)/.test(href)) && shown(el)
+      })
+      // an open drawer's button first (the page behind it may have its own)
+      const inLayer = (el: Element) => {
+        for (let n: Element | null = el; n; n = n.parentElement) {
+          const p = getComputedStyle(n).position
+          if (p === 'fixed' || n.tagName === 'DIALOG' || n.getAttribute('role') === 'dialog') return true
+        }
+        return false
+      }
+      const onTop = (el: Element) => {
+        const r = el.getBoundingClientRect()
+        if (r.bottom <= 0 || r.top >= innerHeight) return true // below the fold: cannot hit-test, still a candidate
+        const hit = document.elementFromPoint(r.left + r.width / 2, Math.min(Math.max(r.top + r.height / 2, 1), innerHeight - 1))
+        return !!hit && (el === hit || el.contains(hit) || hit.contains(el))
+      }
+      // an open drawer's button first, then one whose own words say checkout
+      // the theme's own checkout button (name="checkout") and a short label beat a long text link
+      // ("Checkout without delivery guarantee" under the real button: brightland.co, 15 Dec)
+      const score = (el: Element) => Number(inLayer(el)) * 4 + Number(WORDS.test(label(el))) * 2 + Number(el.getAttribute('name') === 'checkout') - Number(label(el).length > 25)
+      // ...and the biggest (the main button, not a "checkout without protection" link under it: brightland.co)
+      const area = (el: Element) => { const r = el.getBoundingClientRect(); return r.width * r.height }
+      const pick = cands.filter(onTop).sort((a, b) => score(b) - score(a) || area(b) - area(a))[0]
+      document.querySelectorAll('[data-cxo-co]').forEach((x) => x.removeAttribute('data-cxo-co'))
+      if (!pick) return null
+      pick.setAttribute('data-cxo-co', '')
+      return { label: label(pick).slice(0, 40), where: inLayer(pick) ? ('drawer' as const) : ('page' as const) }
+    }, CHECKOUT_WORDS.source)
+    .catch(() => null)
+}
+
+/** Desktop cart: what hovering the checkout button changes (colours, border, shadow, underline...) and the cursor. */
+export type CheckoutHover = { label: string; where: 'drawer' | 'page'; changes: string[]; cursor: string }
+
+export async function measureCheckoutHover(page: Page): Promise<CheckoutHover | null> {
+  const mark = await markCheckout(page)
+  if (!mark) return null
+  const STYLE = ['backgroundColor', 'color', 'borderColor', 'boxShadow', 'opacity', 'transform', 'textDecorationLine', 'filter', 'outlineStyle', 'backgroundImage']
+  const centre = () =>
+    page.evaluate(() => {
+      const el = document.querySelector('[data-cxo-co]') as HTMLElement | null
+      if (!el) return null
+      el.scrollIntoView({ block: 'center' })
+      const r = el.getBoundingClientRect()
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+    }).catch(() => null)
+  const read = () =>
+    page.evaluate((keys: string[]) => {
+      const el = document.querySelector('[data-cxo-co]') as HTMLElement | null
+      if (!el) return null
+      const parts: [string, CSSStyleDeclaration][] = [['', getComputedStyle(el)], ['::before', getComputedStyle(el, '::before')], ['::after', getComputedStyle(el, '::after')]]
+      if (el.firstElementChild) parts.push([' > *', getComputedStyle(el.firstElementChild)])
+      const style: Record<string, string> = {}
+      for (const [suffix, cs] of parts) for (const k of keys) style[`${k}${suffix}`] = (cs as any)[k]
+      return { style, cursor: getComputedStyle(el).cursor }
+    }, STYLE).catch(() => null)
+  const pos = await centre()
+  if (!pos) return null
+  await page.mouse.move(5, Math.max(5, pos.y - 200)).catch(() => {})
+  await new Promise((r) => setTimeout(r, 200))
+  const before = await read()
+  await page.mouse.move(pos.x, pos.y, { steps: 4 }).catch(() => {})
+  await new Promise((r) => setTimeout(r, 500)) // transitions
+  // the mouse must really be on the button (not an overlay over it)
+  const onIt = await page.evaluate((x: number, y: number) => {
+    const el = document.querySelector('[data-cxo-co]')
+    const hit = document.elementFromPoint(x, y)
+    return !!el && !!hit && (el === hit || el.contains(hit))
+  }, pos.x, pos.y).catch(() => false)
+  const after = await read()
+  await page.mouse.move(5, Math.max(5, pos.y - 200)).catch(() => {})
+  if (!before || !after || !onIt) return null
+  return { label: mark.label, where: mark.where, changes: Object.keys(before.style).filter((k) => before.style[k] !== after.style[k]), cursor: after.cursor }
+}
+
+/**
+ * Phone cart: is the checkout button on screen when the cart opens, and does it stay there while the
+ * items scroll (drawer: the item list scrolls under a fixed footer; page: a sticky bar)?
+ * fits: nothing to scroll in the cart itself.
+ */
+export type MobileCartCheckout = { label: string; where: 'drawer' | 'page'; visibleAtStart: boolean; fits: boolean; stays: boolean | null; belowPx: number }
+
+export async function measureMobileCheckout(page: Page): Promise<MobileCartCheckout | null> {
+  const mark = await markCheckout(page)
+  if (!mark) return null
+  return page
+    .evaluate(async (where: 'drawer' | 'page', label: string) => {
+      const el = document.querySelector('[data-cxo-co]') as HTMLElement
+      const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+      const inView = () => {
+        const r = el.getBoundingClientRect()
+        return r.top >= 0 && r.bottom <= innerHeight && r.height > 0
+      }
+      // what scrolls: inside a drawer, its item list (the biggest scrollable box in it); on the cart page, the window
+      // the whole drawer: the outermost fixed layer (the button's own pinned footer is often fixed too: brightland.co)
+      let layer: Element | null = null
+      for (let n: Element | null = el; n && where === 'drawer'; n = n.parentElement) {
+        const p = getComputedStyle(n).position
+        if (p === 'fixed' || n.tagName === 'DIALOG' || n.getAttribute('role') === 'dialog') layer = n
+      }
+      let scroller: Element | null = null
+      if (where === 'drawer' && layer) {
+        let best = 0
+        for (const n of [layer, ...Array.from(layer.querySelectorAll('*'))]) {
+          const s = getComputedStyle(n)
+          const extra = n.scrollHeight - n.clientHeight
+          if (/(auto|scroll)/.test(s.overflowY) && extra > best) {
+            best = extra
+            scroller = n
+          }
+        }
+      }
+      const extra = where === 'drawer' ? (scroller ? scroller.scrollHeight - scroller.clientHeight : 0) : 0
+      if (where === 'drawer' && scroller) scroller.scrollTop = 0
+      if (where === 'page') window.scrollTo(0, 0)
+      await wait(250)
+      const visibleAtStart = inView()
+      const belowPx = Math.max(0, Math.round(el.getBoundingClientRect().bottom - innerHeight))
+      // the cart page: the cart itself fits when the button already shows on the first screen
+      const fits = where === 'drawer' ? extra < 40 && visibleAtStart : visibleAtStart
+      let stays: boolean | null = null
+      if (where === 'drawer' && scroller && extra >= 40) {
+        scroller.scrollTop = Math.min(extra, innerHeight * 0.6)
+        await wait(350)
+        stays = inView()
+        scroller.scrollTop = 0
+      } else if (where === 'page' && document.documentElement.scrollHeight > innerHeight + 200) {
+        // scroll down a little within the cart (not to the footer): a sticky checkout bar stays
+        window.scrollTo(0, Math.min(innerHeight * 0.6, document.documentElement.scrollHeight - innerHeight))
+        await wait(350)
+        stays = inView()
+        window.scrollTo(0, 0)
+      }
+      return { label, where, visibleAtStart, fits, stays, belowPx }
+    }, mark.where, mark.label)
+    .catch(() => null)
+}
+
+/** A category from the store's own menu, for the search test ("Bras" → /collections/bras). */
+export async function pickMenuCategory(page: Page): Promise<{ word: string; handle: string } | null> {
+  return page
+    .evaluate(() => {
+      const SKIP = /^(all|shop|shop all|sale|new|new in|new arrivals|best ?sellers?|bestsellers|gifts?|gift ?cards?|gift guide|collections?|bundles?|kits?|sets?|outlet|clearance|offers?|deals?|home|about|archive|last chance|trending|featured|view all|see all)$/i
+      const out: { word: string; handle: string }[] = []
+      const roots = Array.from(document.querySelectorAll('header, [role="banner"], #shopify-section-header, nav'))
+      for (const root of roots) {
+        for (const a of Array.from(root.querySelectorAll('a[href*="/collections/"]')) as HTMLAnchorElement[]) {
+          const handle = (a.pathname.split('/collections/')[1] || '').split(/[/?#]/)[0]
+          const word = (a.textContent || '').replace(/\s+/g, ' ').trim()
+          if (!handle || handle === 'all' || !word || word.length < 3 || word.length > 22) continue
+          if (!/^[\p{L}][\p{L}' -]*$/u.test(word) || word.split(' ').length > 2 || SKIP.test(word)) continue
+          if (/sale|new|best|gift|bundle|all-/.test(handle)) continue
+          out.push({ word, handle })
+        }
+      }
+      // a product word, not a campaign, edition or colour ("Bras" → /collections/bras beats "Pink" → color-spotlight-pink)
+      const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '')
+      const COLOUR = /^(black|white|red|pink|blue|green|yellow|orange|purple|brown|beige|grey|gray|nude|navy|ivory|gold|silver|cream)$/i
+      const CAMPAIGN = /limited|edition|spotlight|collab|feature|campaign|holiday|christmas|black-friday|bfcm|valentine|summer|winter|spring|autumn|fall|drop|launch|shop-by|by-|-x-|members|loyalty|exclusive/
+      const score = (c: { word: string; handle: string }) => {
+        if (COLOUR.test(c.word) || CAMPAIGN.test(c.handle)) return -1
+        const w = norm(c.word).replace(/s$/, '')
+        return (norm(c.handle) === norm(c.word) || norm(c.handle) === w ? 4 : norm(c.handle).includes(w) ? 2 : 0) + (c.word.split(' ').length === 1 ? 1 : 0)
+      }
+      const best = out.map((c) => ({ c, s: score(c) })).filter((x) => x.s >= 2).sort((a, b) => b.s - a.s)[0]
+      return best ? best.c : null
+    })
+    .catch(() => null)
+}
+
+/** The search results page for a category word, on desktop and phone (private window). */
+export type SearchCheck = {
+  word: string
+  handle: string
+  status: number | null
+  wall: boolean
+  app: string | null
+  results: number
+  total: number | null
+  withImage: number
+  withPrice: number
+  withRating: number
+  pagesFirst: boolean
+  checkedFirst: number
+  inCategory: number | null
+  /** The page says it found nothing (rather than drawing results later with a script). */
+  noResultsText: boolean
+  shopify: boolean
+  filters: boolean
+  sort: boolean
+  mobileFilters: boolean | null
+  mobileSort: boolean | null
+  ms: number
+}
+
+export async function measureSearch(browser: LaunchedBrowser, url: string, pick: { word: string; handle: string }): Promise<SearchCheck | null> {
+  const t0 = Date.now()
+  const ctx = await browser.createBrowserContext()
+  const run = async (): Promise<SearchCheck | null> => {
+    const page = await ctx.newPage()
+    await page.setViewport({ width: DESKTOP.width, height: DESKTOP.height })
+    await prepare(page)
+    // under the homepage's own path, so a locale prefix (/en-gb/) is kept
+    const target = new URL(`search?q=${encodeURIComponent(pick.word)}&type=product`, url.endsWith('/') ? url : `${url}/`).toString()
+    const res = await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 25000 }).catch(() => null)
+    await page.waitForNetworkIdle({ idleTime: 700, timeout: 7000 }).catch(() => {})
+    await new Promise((r) => setTimeout(r, 1200))
+    const lap = (what: string) => process.env.SCANV2_DEBUG && console.log('[search]', what, Date.now() - t0)
+    lap('loaded')
+    const wall = await walled(page)
+    lap('wall checked')
+    await cleanPage(page).catch(() => {})
+    const controlsOn = (pg: Page, mobile: boolean) =>
+      pg.evaluate((mobile: boolean) => {
+        const shown = (el: Element) => {
+          const r = el.getBoundingClientRect()
+          const s = getComputedStyle(el)
+          return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'
+        }
+        const outside = (el: Element) => !el.closest('header, footer, [role="banner"], [role="contentinfo"]')
+        const texts = Array.from(document.querySelectorAll('button, summary, select, a, label, [role="button"]'))
+          .filter((el) => outside(el) && (!mobile || shown(el)))
+          .map((el) => ((el as HTMLElement).innerText || el.getAttribute('aria-label') || '').trim())
+          .filter((t) => t && t.length < 40)
+        const filters =
+          !!document.querySelector('input[name^="filter."], [name^="filter."], a[href*="filter.v."], a[href*="filter.p."]') ||
+          texts.some((t) => /\bfilter|\brefine|^(colou?r|size|price|product type|type|brand)\b/i.test(t))
+        const sort = !!document.querySelector('select[name="sort_by"], [name="sort_by"], a[href*="sort_by="]') || texts.some((t) => /\bsort\b|trier|sorteren|sortieren|ordenar|ordina/i.test(t))
+        return { filters, sort }
+      }, mobile).catch(() => ({ filters: false, sort: false }))
+    const read = await page
+      .evaluate(async (handle: string) => {
+        const main = document.querySelector('main, #MainContent, [role="main"]') || document.body
+        const outside = (el: Element) => !el.closest('header, footer, nav, [role="banner"], [role="contentinfo"], [role="dialog"], [class*="drawer" i], [class*="predictive" i]')
+        const PRICE = /([$€£¥₹]|kr|zł|chf)\s?\d|\d[\d.,]*\s?([$€£]|kr|zł|chf)/i
+        const handles: string[] = []
+        const cards: { image: boolean; price: boolean; rating: boolean }[] = []
+        let firstProduct = -1
+        let firstPage = -1
+        const links = (Array.from(main.querySelectorAll('a[href]')) as HTMLAnchorElement[]).filter(outside)
+        links.forEach((a, i) => {
+          if (/\/(pages|blogs)\//.test(a.pathname) && firstPage < 0) firstPage = i
+          const h = (a.pathname.split('/products/')[1] || '').split(/[/?#]/)[0]
+          if (!h) return
+          if (firstProduct < 0) firstProduct = i
+          if (handles.includes(h)) return
+          // the card: the biggest box around the link that still holds only this product
+          let card: Element = a
+          for (let n: Element | null = a.parentElement, k = 0; n && k < 6 && n !== main; n = n.parentElement, k++) {
+            const others = Array.from(n.querySelectorAll('a[href*="/products/"]')).some((x) => ((x as HTMLAnchorElement).pathname.split('/products/')[1] || '').split(/[/?#]/)[0] !== h)
+            if (others) break
+            card = n
+          }
+          const img = Array.from(card.querySelectorAll('img, picture source')).length > 0
+          const text = (card as HTMLElement).innerText || card.textContent || ''
+          handles.push(h)
+          cards.push({
+            image: img,
+            price: PRICE.test(text),
+            rating: !!card.querySelector('[class*="rating" i], [class*="stars" i], [class*="review" i], [aria-label*="star" i], [data-rating]') || /★|\d(\.\d)?\s*(out of|\/)\s*5/.test(text),
+          })
+        })
+        const m = ((main as HTMLElement).innerText || '').match(/(\d[\d,.]*)\s+(results?|products?|items?|résultats?|resultaten|ergebnisse|resultados|risultati|artikel)/i)
+        const total = m ? Number(m[1].replace(/[,.]/g, '')) : null
+        // the category's own products (Shopify, up to 1,000)
+        let inCat: Set<string> | null = null
+        try {
+          const root = (((window as any).Shopify?.routes?.root as string | undefined) || location.pathname.replace(/search\/?$/, '') || '/').replace(/\/?$/, '/')
+          const set = new Set<string>()
+          for (let p = 1; p <= 4; p++) {
+            const r = await fetch(`${root}collections/${handle}/products.json?limit=250&page=${p}`)
+            if (!r.ok) break
+            const list = ((await r.json()).products || []) as { handle: string }[]
+            list.forEach((x) => set.add(x.handle))
+            if (list.length < 250) break
+          }
+          if (set.size) inCat = set
+        } catch {}
+        const k = Math.min(8, handles.length)
+        const noResultsText = /no results|0 results|nothing (was )?found|no products found|couldn.t find|did not match|didn.t match|aucun résultat|geen resultaten|keine ergebnisse|sin resultados|nessun risultato/i.test((main as HTMLElement).innerText || '')
+        const shopify = !!(window as any).Shopify
+        const app = (Array.from(document.scripts).map((s) => s.src).join(' ').match(/boost|searchanise|klevu|algolia|findify|searchspring|nosto|doofinder|constructor|searchpie|rapid ?search|fast-?simon|instant-?search/i) || [null])[0]
+        return {
+          results: handles.length,
+          total,
+          withImage: cards.filter((c) => c.image).length,
+          withPrice: cards.filter((c) => c.price).length,
+          withRating: cards.filter((c) => c.rating).length,
+          pagesFirst: firstPage >= 0 && (firstProduct < 0 || firstPage < firstProduct),
+          checkedFirst: k,
+          inCategory: inCat ? handles.slice(0, k).filter((h) => inCat!.has(h)).length : null,
+          noResultsText,
+          shopify,
+          app,
+        }
+      }, pick.handle)
+      .catch(() => null)
+    lap('read')
+    if (!read) return null
+    const desk = await controlsOn(page, false)
+    lap('controls')
+    let mobileFilters: boolean | null = null
+    let mobileSort: boolean | null = null
+    if (read.results > 0 && !wall) {
+      // a fresh phone tab (a reload after switching the browser to a phone hangs on some stores: brightland.co)
+      const mobile = await ctx.newPage()
+      await mobile.setViewport({ width: MOBILE.width, height: MOBILE.height, isMobile: true, hasTouch: true, deviceScaleFactor: 1 })
+      await mobile.setUserAgent(MOBILE_UA)
+      await prepare(mobile)
+      await mobile.goto(target, { waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {})
+      await mobile.waitForNetworkIdle({ idleTime: 600, timeout: 4000 }).catch(() => {})
+      await cleanPage(mobile).catch(() => {})
+      const mob = await controlsOn(mobile, true)
+      mobileFilters = mob.filters
+      mobileSort = mob.sort
+      lap('mobile')
+    }
+    return { word: pick.word, handle: pick.handle, status: res ? res.status() : null, wall, ...read, filters: desk.filters, sort: desk.sort, mobileFilters, mobileSort, ms: Date.now() - t0 }
+  }
+  try {
+    return await Promise.race([run(), new Promise<null>((r) => setTimeout(() => r(null), 45000))])
+  } finally {
+    await ctx.close().catch(() => {})
+  }
+}
+
+/**
+ * Product page: the ingredient list or nutrition / supplement facts, read from the page code (so text in
+ * closed tabs and accordions counts), and label images with their real size.
+ */
+export type Ingredients = { heading: string | null; fullText: boolean; items: number; nutrition: boolean; keyOnly: boolean; image: { file: number; shown: number } | null; snippet: string }
+
+export async function readIngredients(page: Page): Promise<Ingredients> {
+  return page.evaluate(() => {
+    // a short heading about the ingredients or nutrition ("Ingredients", "Nutrition & Ingredients", "INCI list")
+    const TOPIC = /ingredients?|ingrédients|ingrediënten|zutaten|ingredientes|ingredienti|składniki|ingredienser|\binci\b|nutrition|supplement facts|nährwerte|valeurs nutritionnelles|voedingswaarde|información nutricional|valori nutrizionali/i
+    const FULL = { test: (t: string) => TOPIC.test(t) && t.split(/\s+/).length <= 5 && !/^(why|our|the|exceptional|clean|natural|made with)\b/i.test(t) }
+    const KEY = /^(key|hero|active|star|main|featured|clean|our)\s+ingredients?\s*:?$/i
+    const NUTRI = /calories|energy|kcal|\bkj\b|protein|fat|carbohydrate|sugars?|sodium|salt|fib(re|er)|serving size|% ?dv|daily value|eiweiß|glucides|eiwitten|proteínas/gi
+    const main = document.querySelector('main, #MainContent, [role="main"]') || document.body
+    const own = (el: Element) => Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.textContent || '').join(' ').replace(/\s+/g, ' ').trim()
+    const whole = (el: Element) => (el.textContent || '').replace(/\s+/g, ' ').trim()
+    let best = { heading: null as string | null, text: '' }
+    let keySeen = false
+    for (const el of Array.from(main.querySelectorAll('h1, h2, h3, h4, h5, h6, summary, button, strong, b, dt, th, span, p, div, label, a, [role="tab"]'))) {
+      if (el.closest('footer, header, nav, [class*="recommend" i], [class*="related" i]')) continue
+      const t = (own(el) || (el.children.length <= 2 ? whole(el) : '')).slice(0, 60)
+      if (!t || t.length > 40) continue
+      const key = KEY.test(t)
+      if (!key && !FULL.test(t)) continue
+      if (key) {
+        keySeen = true
+        continue
+      }
+      // the content that goes with the heading: its tab panel, the rest of its accordion or the next blocks
+      const panelId = el.getAttribute('aria-controls') || el.closest('[aria-controls]')?.getAttribute('aria-controls')
+      const panel = panelId ? document.getElementById(panelId) : null
+      const box = panel || el.closest('details, [class*="accordion" i], [class*="collapsible" i], [class*="tab" i], dl, tr, [class*="ingredient" i], [class*="nutrition" i]') || el.parentElement
+      let text = box ? whole(box).replace(t, '').trim() : ''
+      if (text.length < 40) {
+        let n = (el.closest('h1, h2, h3, h4, h5, h6, summary, button, dt, strong') || el).nextElementSibling
+        for (let k = 0; n && k < 3 && text.length < 2000; k++, n = n.nextElementSibling) text += ' ' + whole(n)
+        text = text.trim()
+      }
+      if (text.length > best.text.length) best = { heading: t, text: text.slice(0, 4000) }
+    }
+    // the longest run of comma-separated names: a full INCI or food ingredient list has many
+    const lists = best.text.split(/[.;]\s+(?=[A-Z])/).map((s) => s.split(/,\s*/).filter((x) => x.trim().length >= 2 && x.trim().length <= 60).length)
+    // an explicit "Ingredients: ..." line is the list, however short ("Ingredients: 100% extra virgin olive oil")
+    const inline = (((main as HTMLElement).textContent || '').replace(/\s+/g, ' ').match(/(?<!(key|hero|active|star|main) )\b(ingredients?|ingrédients|zutaten|ingredientes|ingredienti|ingrediënten|inci)\s*:\s*([^.]{3,1500})/i) || [])[3] || ''
+    const inlineItems = inline ? inline.split(/,\s*/).filter((x) => x.trim().length >= 2).length : 0
+    const items = Math.max(lists.length ? Math.max(...lists) : 0, inlineItems)
+    if (!best.heading && inline) best = { heading: 'Ingredients', text: inline }
+    const nutrition = new Set((best.text.match(NUTRI) || []).map((x) => x.toLowerCase())).size >= 4
+    let image: { file: number; shown: number } | null = null
+    for (const img of Array.from(main.querySelectorAll('img')) as HTMLImageElement[]) {
+      const tag = `${img.alt} ${img.currentSrc || img.src}`.toLowerCase()
+      if (!/ingredient|nutrition|supplement|facts|inci|label|zutaten|ingrédient/.test(tag)) continue
+      const file = img.naturalWidth || 0
+      if (!image || file > image.file) image = { file, shown: Math.round(img.getBoundingClientRect().width) }
+    }
+    return { heading: best.heading, fullText: items >= 6 || inlineItems >= 1, items, nutrition, keyOnly: keySeen && !best.heading && !inline, image, snippet: (inline || best.text).slice(0, 160) }
+  })
+}
+
 async function cartView(page: Page, device: 'desktop' | 'mobile', width: number, height: number): Promise<Tile | undefined> {
   await topWithHeader(page)
   // undo cleanPage's popup hiding: it also hides the (closed) cart drawer
@@ -4424,7 +4831,11 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
         // same browser, same cart cookie: the item added on desktop is in the cart here too
         if (opts.extended && itemInCart) {
           mobileCartView = await cartView(mobile, 'mobile', MOBILE.width, MOBILE.height).catch(() => undefined)
+          // does the checkout button stay on screen while the cart scrolls?
+          let cartCheckout = mobileCartView ? await measureMobileCheckout(mobile).catch(() => null) : null
           if (kindOf(mobileCartView) !== 'page') mobileCartPage = await cartPage(mobile, 'mobile', MOBILE.width, MOBILE.height, 2).catch(() => [])
+          if (!cartCheckout && mobileCartPage.length) cartCheckout = await measureMobileCheckout(mobile).catch(() => null)
+          mobileFacts.cartCheckout = cartCheckout
           if (!remoteP && desktopCheckout?.tiles.length) mobileCheckout = (await checkoutStep(mobile, 'mobile', MOBILE.width, MOBILE.height, 2).catch(() => ({ tiles: [] as Tile[] }))).tiles
         }
         await mobile.close().catch(() => {})
@@ -4495,6 +4906,7 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
       throw new PageCheckError('unreachable', "We couldn't read this page: it kept reloading or blocked our visit. Try again, or try another product URL.")
     const isShopify = await desktop.evaluate(() => !!(window as any).Shopify).catch(() => false)
     if (opts.extended) (facts as Record<string, unknown>).hover = await measureHover(desktop).catch(() => [])
+    let searchP: Promise<SearchCheck | null> | null = null
     // icon labels, videos with sound, order-tracking links: read from the page code (< 1 s)
     ;(facts as Record<string, unknown>).pageChecks = await readPageChecks(desktop).catch(() => null)
     if (opts.extended) {
@@ -4505,6 +4917,14 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
       // text contrast (body text, prices, add-to-cart button) and, on product pages, the review dates (< 1 s)
       ;(facts as Record<string, unknown>).contrast = await cap(readContrast(desktop), 5000)
       if (detectPageTypeFromUrl(finalUrl) === 'product') (facts as Record<string, unknown>).reviewDates = await cap(readReviewDates(desktop), 5000)
+      // product pages: the ingredient list or nutrition facts (text in closed tabs counts)
+      if (detectPageTypeFromUrl(finalUrl) === 'product') (facts as Record<string, unknown>).ingredients = await cap(readIngredients(desktop), 4000)
+      // homepages: search a category word from the menu, in a private window alongside the rest
+      if (detectPageTypeFromUrl(finalUrl) === 'homepage') {
+        const pick = await cap(pickMenuCategory(desktop), 3000)
+        ;(facts as Record<string, unknown>).menuCategory = pick
+        if (pick) searchP = measureSearch(browser, finalUrl, pick).catch(() => null)
+      }
     }
     if (opts.extended) {
       // collection pages: a second image when a product card is hovered
@@ -4565,7 +4985,11 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
     }
     const cartKind = itemInCart && opts.extended ? kindOf(desktopCartView) : undefined
     // the icon opened a drawer (or nothing): capture the cart page too
+    // the cart's checkout button on hover (desktop only): in the drawer, or on the cart page below
+    let checkoutHover = desktopCartView ? await measureCheckoutHover(desktop).catch(() => null) : null
     const desktopCartPage = itemInCart && opts.extended && cartKind !== 'page' ? await cartPage(desktop, 'desktop', DESKTOP.width, DESKTOP.height, 1).catch(() => []) : []
+    if (!checkoutHover && desktopCartPage.length) checkoutHover = await measureCheckoutHover(desktop).catch(() => null)
+    if (itemInCart && opts.extended) (facts as Record<string, unknown>).checkoutHover = checkoutHover
     // checkout: in a Browserbase browser when configured (Shopify refuses ours), otherwise in ours
     // runs alongside the mobile capture, capped, so the whole scan stays inside the function's time limit
     // when our add-to-cart click failed (bundle widgets, custom buttons), checkout can still be reached from
@@ -4620,6 +5044,10 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
       if (process.env.SCANV2_DEBUG) console.log('[zoom]', JSON.stringify((facts as Record<string, unknown>).zoom))
     }
     if (loginP) (facts as Record<string, unknown>).login = await loginP
+    if (searchP) {
+      ;(facts as Record<string, unknown>).search = await searchP
+      if (process.env.SCANV2_DEBUG) console.log('[search]', JSON.stringify((facts as Record<string, unknown>).search))
+    }
     if (navP) {
       ;(facts as Record<string, unknown>).collectionNav = await navP
       if (process.env.SCANV2_DEBUG) console.log('[collection nav]', JSON.stringify((facts as Record<string, unknown>).collectionNav))

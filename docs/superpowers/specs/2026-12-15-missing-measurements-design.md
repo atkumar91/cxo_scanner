@@ -88,11 +88,11 @@ ID is the stable key). Difficulty: 🟢 easy · 🟡 medium · 🔴 hard.
 | # | Checkpoint | Airtable | Method | Difficulty | Status |
 |---|---|---|---|---|---|
 | 1 | Add to cart: drawer or "Added" message | row 23 · `rec7y312t00iNPOu7` | Measured | 🟡 | **Built, tested** (7.3) |
-| 2 | Cart: checkout button changes on hover (desktop) | row 33 · `recGtf0uyLiIAUc8S` | Measured | 🔴 | Not started |
-| 3 | Cart on mobile: checkout button stays visible | row 32 · `recpH3iBChfoPDvl4` | AI + measured | 🔴 | Not started |
+| 2 | Cart: checkout button changes on hover (desktop) | row 33 · `recGtf0uyLiIAUc8S` | Measured | 🟢 | Built: `measureCheckoutHover` in the opened cart (drawer or page). Real: Brightland drawer, Bluebella page; full scan on Brightland |
+| 3 | Cart on mobile: checkout button stays visible | row 32 · `recpH3iBChfoPDvl4` | AI + measured | 🟢 | Built: `measureMobileCheckout` (scrolls the drawer list or page). Real: Brightland drawer, Bluebella page; full scan on Brightland |
 | 4 | Search: suggestions after 2–3 letters | row 4 · `recPKeMkL99ewxiFu` | Measured | 🔴 | Skipped: already Ready for Live by the AI (Lab 9/9 correct); a measured layer adds risk, not accuracy |
-| 5 | Search a category word from the menu | row 45 · `recgzCeCt88qIsOG2` | AI + measured | 🔴 | Not started |
-| 6 | Search results: grid, prices, filters | row 5 · `recWctdeyEyTRSFcU` (+ rows 43 `recabn64gTwNLfVr6`, 44 `recUUD0aehm1xJOs6`) | Measured / AI + measured | 🔴 | Not started |
+| 5 | Search a category word from the menu | row 45 · `recgzCeCt88qIsOG2` | AI + measured | 🟢 | Built: `pickMenuCategory` + `measureSearch` (homepage, test scans add the Search page type). Real: Brightland, Bluebella; full scan on Brightland |
+| 6 | Search results: grid, prices, filters | row 5 · `recWctdeyEyTRSFcU` (+ rows 43 `recabn64gTwNLfVr6`, 44 `recUUD0aehm1xJOs6`) | Measured / AI + measured | 🟢 | Built: same search test (cards, prices, pages first, filters, sort, phone). Real: Brightland, Bluebella; full scan on Brightland |
 | 7 | Filter updates without a page reload | row 12 · `recXEoY42x4W6qMHr` | Measured | 🔴 | Built (`measureCollectionNav`, private window: clicks one Shopify filter option; reload, grid change, chips, panel) · fake-page tested · store test pending |
 | 8 | Open a product, press back: same place | row 54 · `recyPpqNFeKRCelUJ` | Measured | 🔴 | Built (`measureCollectionNav`: scroll 1.6 screens, open the middle card, back; place and product count) · fake-page tested · store test pending |
 | 9 | Product image: can you zoom | row 17 · `reckvvOz1p1ZbqVVZ` | Measured | 🟡 | Built · fake-page tested · store test pending |
@@ -117,7 +117,7 @@ ID is the stable key). Difficulty: 🟢 easy · 🟡 medium · 🔴 hard.
 | 23 | Login with an email code | row 47 · `recnN4ORFMdnLu75U` | Measured | 🟡 | Built · fixed 15 Dec (a missing /account/login is "couldn't check", not "no accounts") · fake-page tested |
 | 24 | "Track order" link in header, footer or help | row 46 · `recwUrPT3ImIW25Bj` | AI + measured | 🟢 | Built (clear link → pass, else AI) · fixed 15 Dec (whole words: "Sports" no longer matches) · fake-page tested |
 | 25 | Newest review under 3 months old | row 67 · `rec8XAYwontruAjn9` | AI + measured | 🟡 | Built (`readReviewDates`: widget dates, relative "x ago", ambiguous dd/mm read both ways) · fake-page tested · store test pending |
-| 26 | Ingredient / nutrition list readable | row 57 · `recOEOW9SVt4lVp8t` | AI + measured | 🔴 | Not started |
+| 26 | Ingredient / nutrition list readable | row 57 · `recOEOW9SVt4lVp8t` | AI + measured | 🟢 | Built: `readIngredients` (headings, tabs, inline "Ingredients:" lines, label images). Real: Brightland; full scan on Brightland |
 
 ### 7.3 #1 Add to cart: drawer or "Added" message (built)
 
