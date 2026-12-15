@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ctx = ssl.create_default_context(cafile=os.environ.get("SSL_CERT_FILE") or os.environ.get("REQUESTS_CA_BUNDLE") or None)
-FIELDS = ["cartView", "mobileCartView", "cartPage", "mobileCartPage", "checkout", "mobileCheckout", "cartKind", "cart", "checkoutNote", "captureGaps"]
+FIELDS = ["cartView", "mobileCartView", "cartPage", "mobileCartPage", "checkout", "mobileCheckout", "cartKind", "cart", "checkoutNote", "checkoutShippingNote", "cartPageNote", "mobileCartPageNote", "mobileCheckoutNote", "captureGaps"]
 
 def call(url, body=None, timeout=330):
     req = urllib.request.Request(url, data=json.dumps(body).encode() if body is not None else None,
@@ -87,12 +87,13 @@ def main():
     ap.add_argument("--compare", default="")
     ap.add_argument("--key", default=os.environ.get("LAB_KEY", ""), help="lab key (default: LAB_KEY)")
     ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--stores", default=os.path.join(HERE, "cart-stores.json"), help="store list (JSON: id, url, theme)")
     a = ap.parse_args()
     if a.selftest:
         return selftest()
     if not a.base:
         ap.error("--base is required")
-    stores = json.load(open(os.path.join(HERE, "cart-stores.json")))
+    stores = json.load(open(a.stores))
     if a.only:
         keep = set(a.only.split(","))
         stores = [s for s in stores if s["id"] in keep]

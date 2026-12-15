@@ -81,6 +81,11 @@ export type Evidence = {
   mobileCheckout?: Tile[]
   /** Why checkout could not be captured (bot check, redirect, not Shopify...). */
   checkoutNote?: string
+  /** Why the /cart page could not be captured, per device (rate limit, redirect, bot check...). */
+  cartPageNote?: string
+  mobileCartPageNote?: string
+  /** Why the mobile checkout could not be captured when desktop got in (time limit, bot check...). */
+  mobileCheckoutNote?: string
   /** Why the shipping methods could not be shown after the test address. */
   checkoutShippingNote?: string
   /** Lines from the product page that promise something about shipping (cost, threshold, time). */
@@ -2733,18 +2738,30 @@ async function mobileMenu(page: Page, width: number, height: number): Promise<Ti
 }
 
 /** The cart page itself (Shopify always serves /cart), top of the page in up to `max` viewport tiles. */
-async function cartPage(page: Page, device: 'desktop' | 'mobile', width: number, height: number, max: number): Promise<Tile[]> {
+async function cartPage(page: Page, device: 'desktop' | 'mobile', width: number, height: number, max: number): Promise<{ tiles: Tile[]; note?: string }> {
   const origin = new URL(page.url()).origin
-  const res = await page.goto(`${origin}/cart`, { waitUntil: 'domcontentloaded', timeout: 20000 }).catch(() => null)
+  const go = () => page.goto(`${origin}/cart`, { waitUntil: 'domcontentloaded', timeout: 20000 }).catch(() => null)
+  let res = await go()
+  // "too many requests": stores rate-limit a scan that loads many pages in a row; one retry after a pause
+  if (res?.status() === 429) {
+    const wait = Math.min(Number(res.headers()['retry-after']) * 1000 || 5000, 8000)
+    await new Promise((r) => setTimeout(r, wait))
+    res = await go()
+  }
   await runDelayedScripts(page)
-  if (!res || res.status() >= 400) return []
+  if (!res) return { tiles: [], note: 'cart page did not load' }
+  if (res.status() === 429) return { tiles: [], note: 'cart page refused our automated visit (429 too many requests)' }
+  if (res.status() >= 400) return { tiles: [], note: `no cart page (/cart answered ${res.status()})` }
   await page.waitForNetworkIdle({ idleTime: 600, timeout: 5000 }).catch(() => {})
+  if (/verify (you are human|your browser)|security check|just a moment/i.test(await page.title().catch(() => ''))) return { tiles: [], note: 'cart page: bot check' }
   // some stores (headless, drawer-only) redirect /cart elsewhere: then there is no cart page
-  if (!/\/cart\/?$/.test(new URL(page.url()).pathname)) return []
+  const path = new URL(page.url()).pathname
+  if (!/\/cart\/?$/.test(path)) return { tiles: [], note: `no cart page (/cart goes to ${path.slice(0, 60)})` }
   await cleanPage(page)
   const all = await tiles(page, `${device} cart page`, width, height, max)
   // the footer is already in the product page tiles
-  return all.filter((t) => !/footer/i.test(t.label)).map((t) => ({ ...t, label: t.label.replace(`${device} cart page screenshot`, `${device} CART PAGE (/cart) screenshot`) }))
+  const out = all.filter((t) => !/footer/i.test(t.label)).map((t) => ({ ...t, label: t.label.replace(`${device} cart page screenshot`, `${device} CART PAGE (/cart) screenshot`) }))
+  return out.length ? { tiles: out } : { tiles: [], note: 'cart page screenshot failed' }
 }
 
 /**
@@ -2846,7 +2863,7 @@ async function checkoutStep(page: Page, device: 'desktop' | 'mobile', width: num
  * Browserbase browser (real fingerprint, residential IP): the same cart is rebuilt there through Shopify's cart
  * permalink (/cart/<variant>:<qty>), then the first checkout step is captured on desktop and mobile.
  */
-type RemoteCheckout = { desktop?: { tiles: Tile[]; note?: string; text?: string; shippingNote?: string }; mobile: Tile[] }
+type RemoteCheckout = { desktop?: { tiles: Tile[]; note?: string; text?: string; shippingNote?: string }; mobile: Tile[]; mobileNote?: string }
 
 /** The cart's lines as permalink parts (`<variant>:<qty>`), read in the shopper's own session. */
 function cartItems(shopPage: Page): Promise<string[]> {
@@ -2988,17 +3005,31 @@ async function revealShipping(page: Page, country?: string): Promise<string | un
   }
   const a = code ? TEST_ADDRESS[code] : undefined
   if (!a) return `no test address for this country (${country || 'unknown'})`
-  const type = async (name: string, value: string) => {
+  const norm = (v: string) => v.replace(/\s+/g, '').toLowerCase()
+  const valueOf = (el: { evaluate: Function }) => (el.evaluate((e: Element) => (e as HTMLInputElement).value || '') as Promise<string>).catch(() => '')
+  // check: re-read the field and retype once when it does not hold the value. Shopify's address suggestions
+  // fill zip and city by themselves, sometimes while we type: "20500" became "20500-0005500" (rothys.com)
+  const type = async (name: string, value: string, check = false) => {
     const el = await page.$(`input[name="${name}"]`)
     if (!el || !(await allowed(el))) return false
-    await el.click({ clickCount: 3 }).catch(() => {})
-    await el.type(value, { delay: 15 }).catch(() => {})
-    await page.keyboard.press('Escape').catch(() => {}) // close the address suggestions
+    // already filled with our value by the address suggestions (a ZIP+4 such as 20500-0005 counts)
+    if (check && norm(await valueOf(el)).startsWith(norm(value))) return true
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await el.click({ clickCount: 3 }).catch(() => {})
+      await page.keyboard.press('Backspace').catch(() => {})
+      await el.type(value, { delay: 15 }).catch(() => {})
+      await page.keyboard.press('Escape').catch(() => {}) // close the address suggestions
+      if (!check) break
+      await new Promise((r) => setTimeout(r, 600))
+      if (norm(await valueOf(el)) === norm(value)) break
+    }
     return true
   }
   if (!(await type('address1', a.address1))) return 'address field not found or not allowed'
-  await type('postalCode', a.zip)
-  await type('city', a.city)
+  // let the address suggestions finish filling the other fields before we touch them
+  await new Promise((r) => setTimeout(r, 900))
+  await type('postalCode', a.zip, true)
+  await type('city', a.city, true)
   if (a.zone && (await allowed(await page.$('select[name="zone"]')))) await page.select('select[name="zone"]', a.zone).catch(() => [])
   await page.mouse.click(5, 5).catch(() => {}) // blur, so Shopify fetches the rates
   // wait for the shipping methods to replace "Enter your shipping address..."
@@ -3054,10 +3085,12 @@ async function remoteCheckout(origin: string, items: string[], country?: string,
       const mob = await browser.newPage()
       await mob.setViewport({ width: MOBILE.width, height: MOBILE.height, isMobile: true, hasTouch: true, deviceScaleFactor: 1 })
       await mob.setUserAgent(MOBILE_UA)
-      mobile = (await checkoutStep(mob, 'mobile', MOBILE.width, MOBILE.height, 2, entry, country, false).catch(() => ({ tiles: [] as Tile[] }))).tiles
+      const mr = await checkoutStep(mob, 'mobile', MOBILE.width, MOBILE.height, 2, entry, country, false).catch(() => ({ tiles: [] as Tile[], note: 'checkout capture failed' }))
+      mobile = mr.tiles
       done.mobile = mobile
+      if (!mobile.length) done.mobileNote = mr.note || 'no screenshot'
     }
-    return { desktop, mobile }
+    return { desktop, mobile, mobileNote: done.mobileNote }
   } finally {
     await browser.close().catch(() => {})
   }
@@ -3220,6 +3253,8 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
     let mobileCartView: Tile | undefined
     let mobileCartPage: Tile[] = []
     let mobileCheckout: Tile[] = []
+    let mobileCheckoutNote: string | undefined
+    let mobileCartPageNote: string | undefined
     let menuTile: Tile | undefined
     // the phone visit: on free scans it starts right after the desktop page opens and runs alongside it
     // (a second tab: about 10 s saved); full reports keep the original order, because their phone visit
@@ -3324,8 +3359,16 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
         // same browser, same cart cookie: the item added on desktop is in the cart here too
         if (opts.extended && itemInCart) {
           mobileCartView = await cartView(mobile, 'mobile', MOBILE.width, MOBILE.height).catch(() => undefined)
-          if (kindOf(mobileCartView) !== 'page') mobileCartPage = await cartPage(mobile, 'mobile', MOBILE.width, MOBILE.height, 2).catch(() => [])
-          if (!remoteP && desktopCheckout?.tiles.length) mobileCheckout = (await checkoutStep(mobile, 'mobile', MOBILE.width, MOBILE.height, 2).catch(() => ({ tiles: [] as Tile[] }))).tiles
+          if (kindOf(mobileCartView) !== 'page') {
+            const cp = await cartPage(mobile, 'mobile', MOBILE.width, MOBILE.height, 2).catch(() => ({ tiles: [] as Tile[], note: 'cart page capture failed' }))
+            mobileCartPage = cp.tiles
+            mobileCartPageNote = cp.note
+          }
+          if (!remoteP && desktopCheckout?.tiles.length) {
+            const mc = await checkoutStep(mobile, 'mobile', MOBILE.width, MOBILE.height, 2).catch(() => ({ tiles: [] as Tile[], note: 'checkout capture failed' }))
+            mobileCheckout = mc.tiles
+            if (!mc.tiles.length) mobileCheckoutNote = `our browser: ${mc.note || 'no screenshot'}`
+          }
         }
         await mobile.close().catch(() => {})
       } catch (e) {
@@ -3448,7 +3491,8 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
     }
     const cartKind = itemInCart && opts.extended ? kindOf(desktopCartView) : undefined
     // the icon opened a drawer (or nothing): capture the cart page too
-    const desktopCartPage = itemInCart && opts.extended && cartKind !== 'page' ? await cartPage(desktop, 'desktop', DESKTOP.width, DESKTOP.height, 1).catch(() => []) : []
+    const desktopCartPageRun = itemInCart && opts.extended && cartKind !== 'page' ? await cartPage(desktop, 'desktop', DESKTOP.width, DESKTOP.height, 1).catch(() => ({ tiles: [] as Tile[], note: 'cart page capture failed' })) : { tiles: [] as Tile[] }
+    const desktopCartPage = desktopCartPageRun.tiles
     // checkout: in a Browserbase browser when configured (Shopify refuses ours), otherwise in ours
     // runs alongside the mobile capture, capped, so the whole scan stays inside the function's time limit
     // when our add-to-cart click failed (bundle widgets, custom buttons), checkout can still be reached from
@@ -3472,8 +3516,9 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
       ? settleBy(
           remoteItems.length ? remoteCheckout(remoteOrigin, remoteItems, remoteCountry, remoteDone) : Promise.resolve<RemoteCheckout>({ desktop: { tiles: [], note: 'cart empty, checkout not opened' }, mobile: [] }),
           100000,
-          () => (remoteDone.desktop?.tiles.length ? { desktop: remoteDone.desktop, mobile: [...remoteDone.mobile] } : { desktop: { tiles: [], note: remoteDone.desktop?.note || 'took too long' }, mobile: [] }),
-        ).then((r) => (r.desktop?.note ? { ...r, desktop: { ...r.desktop, note: `remote browser: ${r.desktop.note}` } } : r))
+          // the time limit hit: desktop is kept; a mobile checkout still running is "took too long"
+          () => (remoteDone.desktop?.tiles.length ? { desktop: remoteDone.desktop, mobile: [...remoteDone.mobile], mobileNote: remoteDone.mobile.length ? undefined : remoteDone.mobileNote || 'took too long (time limit reached before the mobile checkout)' } : { desktop: { tiles: [], note: remoteDone.desktop?.note || 'took too long' }, mobile: [] }),
+        ).then((r) => ({ ...(r.desktop?.note ? { ...r, desktop: { ...r.desktop, note: `remote browser: ${r.desktop.note}` } } : r), mobileNote: r.mobileNote ? `remote browser: ${r.mobileNote}` : undefined }))
       : null
     let desktopCheckout: { tiles: Tile[]; note?: string; text?: string; shippingNote?: string } | undefined = remoteP
       ? undefined
@@ -3488,6 +3533,7 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
       const r = await remoteP
       desktopCheckout = r.desktop
       mobileCheckout = r.mobile
+      mobileCheckoutNote = r.mobileNote
     }
     if (psiP) (facts as Record<string, unknown>).pageSpeed = await psiP
 
@@ -3512,6 +3558,9 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
       checkout: desktopCheckout?.tiles,
       mobileCheckout,
       checkoutNote: desktopCheckout?.note,
+      mobileCheckoutNote: mobileCheckout.length ? undefined : mobileCheckoutNote,
+      cartPageNote: desktopCartPage.length ? undefined : desktopCartPageRun.note,
+      mobileCartPageNote: mobileCartPage.length ? undefined : mobileCartPageNote,
       checkoutText: desktopCheckout?.text,
       checkoutShippingNote: desktopCheckout?.shippingNote,
       shippingPromises: shippingLines(`${bodyText}\n${hiddenText}`),
