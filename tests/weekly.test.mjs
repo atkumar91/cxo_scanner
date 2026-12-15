@@ -33,8 +33,8 @@ test('live accuracy is pooled over Live checkpoints with labels', () => {
   assert.ok(weeklyReport(base()).text.includes('Live 180 · Draft 70 · Off 40'))
 })
 
-test('flags: a placeholder until the flags feature is merged, then the top 5', () => {
-  assert.ok(weeklyReport(base()).text.includes('Flag counts start once the flags feature is merged.'))
+test('flags: a notice when they cannot be read, then the top 5', () => {
+  assert.ok(weeklyReport(base()).text.includes("Flag counts couldn't be read this week."))
   const flags = Array.from({ length: 7 }, (_, i) => ({ id: `f${i}`, title: `F${i}`, total: i + 1, undecided: 1 }))
   const r = weeklyReport(base({ flags }))
   assert.ok(r.text.includes('F6 — 7 flags (1 undecided)'))

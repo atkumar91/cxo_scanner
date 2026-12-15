@@ -7,6 +7,8 @@ import { cronOrLab } from '@/lib/lab/cronAuth'
 import { loadAllLabScans, scoreboard } from '@/lib/lab/scoreboard'
 import { weeklyReport, withLiveStatus } from '@/lib/lab/weekly'
 import { verdictOf } from '@/lib/lab/verdict'
+import { listFlags } from '@/lib/lab/store'
+import { flagCounts } from '@/lib/lab/flagRules'
 import { PROMOTE_TOKEN_DAYS, signPromoteToken } from '@/lib/lab/promoteToken'
 import { sendEmail } from '@/lib/email/send'
 import { ALERT_TO } from '@/lib/scanJobs/alertCore'
@@ -29,7 +31,8 @@ async function countOff(): Promise<number | null> {
 export async function GET(req: NextRequest) {
   if (!cronOrLab(req)) return NextResponse.json({ error: 'Not allowed' }, { status: 403 })
   try {
-    const [scans, rules, off] = await Promise.all([loadAllLabScans(), getConversionCheckpointRules(), countOff()])
+    // flags failing to load must not stop the email: null shows "not available" instead of a wrong "no flags"
+    const [scans, rules, off, allFlags] = await Promise.all([loadAllLabScans(), getConversionCheckpointRules(), countOff(), listFlags().catch((e) => { console.warn('[weekly] flags not read', e); return null })])
     const statusOf = (rec: { fields?: Record<string, unknown> }) => String(rec.fields?.['Scanner status'] || '')
     const records = rules.ok ? rules.records : []
     // today's status from Airtable, not the one saved with old scans (lib/lab/scoreboard.ts keeps that)
@@ -39,7 +42,7 @@ export async function GET(req: NextRequest) {
     const report = weeklyReport({
       rows: rules.ok ? withLiveStatus(scoreboard(scans).rows, statusById, verdictOf) : scoreboard(scans).rows,
       totals: rules.ok ? { live: records.filter((r) => statusOf(r) === 'Live').length, draft: records.filter((r) => statusOf(r) === 'Draft').length, off } : { live: null, draft: null, off },
-      flags: null, // the flags feature (branch feat/looks-wrong-flags) adds them: flagCounts(listFlags(), now, 7)
+      flags: allFlags && Object.entries(flagCounts(allFlags, now, 7)).map(([id, c]) => ({ id, title: allFlags.find((f) => f.checkpoint === id)?.title || id, ...c })),
       promoteLink: (row) => {
         const t = signPromoteToken(row.id, exp, process.env.LAB_KEY)
         return t ? `${DRAFTS}?checkpoint=${row.id}&exp=${exp}&t=${t}` : `${DRAFTS}?checkpoint=${row.id}`

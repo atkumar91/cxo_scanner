@@ -8,7 +8,7 @@ export type WeeklyInput = {
   rows: WeeklyRow[]
   /** null: could not be read from Airtable (shown as ?) */
   totals: { live: number | null; draft: number | null; off: number | null }
-  /** null: flag counts not available (the flags feature isn't merged yet) */
+  /** null: flag counts could not be read this week */
   flags: WeeklyFlag[] | null
   promoteLink: (row: WeeklyRow) => string
   now: Date
@@ -55,7 +55,7 @@ export function weeklyReport(input: WeeklyInput): { subject: string; text: strin
   const totals = `Live ${input.totals.live ?? '?'} · Draft ${input.totals.draft ?? '?'} · Off ${input.totals.off ?? '?'}`
   const accLine = acc.rate === null ? 'Live accuracy: no Live checkpoint has labels yet.' : `Live accuracy: ${pct(acc.rate)} over ${acc.checkpoints} labelled Live checkpoints.`
   const flagLine = (f: WeeklyFlag) => `${f.title} — ${f.total} flag${f.total === 1 ? '' : 's'} (${f.undecided} undecided)`
-  const noFlags = flags === null ? 'Flag counts start once the flags feature is merged.' : 'No flags this week.'
+  const noFlags = flags === null ? "Flag counts couldn't be read this week." : 'No flags this week.'
 
   const text = [
     `Scanner accuracy, week of ${week}`,
