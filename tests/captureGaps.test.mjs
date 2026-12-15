@@ -77,6 +77,7 @@ test('capture summary: booleans, counts, notes and gaps, never images', () => {
     cartView: true, mobileCartView: true, cartPage: 2, mobileCartPage: 0, checkout: 2, mobileCheckout: 0,
     cartKind: 'drawer', cart: 'one item added, cart now holds 1', checkoutNote: undefined,
     checkoutShippingNote: 'shipping methods did not appear for the test address',
+    cartPageNote: undefined, mobileCartPageNote: undefined, mobileCheckoutNote: undefined,
     captureGaps: [{ area: 'checkout', device: 'mobile', code: 'other', note: 'mobile checkout not captured' }],
   })
 })
@@ -95,4 +96,25 @@ test('refused adds carry Shopify\'s reason, and it classifies', () => {
   assert.equal(code(noCart(addNote({ ok: false, status: 422, description: 'The minimum quantity is 20' })), 'cart'), 'add_refused')
   assert.equal(addNote({ ok: false, allSoldOut: true }), 'add to cart refused (all products sold out)')
   assert.equal(code(noCart(addNote({ ok: false, allSoldOut: true })), 'cart'), 'sold_out')
+})
+
+test('item in the cart, no drawer: the /cart page reason decides the cart code (rothys.com, 15 Dec)', () => {
+  const ev = (cartPageNote, mobileCartPageNote) => ({ ...noCart('one item added, cart now holds 1'), cartPageNote, mobileCartPageNote })
+  assert.equal(code(ev('cart page refused our automated visit (429 too many requests)'), 'cart'), 'blocked')
+  assert.equal(code(ev('cart page: bot check'), 'cart'), 'blocked')
+  assert.equal(code(ev('cart page did not load'), 'cart'), 'timeout')
+  // a redirect or a 404 means the store has no cart page: the drawer did not open, that is the reason
+  assert.equal(code(ev('no cart page (/cart goes to /)'), 'cart'), 'cart_not_opened')
+  assert.equal(code(ev('no cart page (/cart answered 404)'), 'cart'), 'cart_not_opened')
+  assert.equal(code(ev(undefined), 'cart'), 'cart_not_opened')
+  // each device has its own reason
+  assert.equal(code(ev(undefined, 'cart page: bot check'), 'cart', 'mobile'), 'blocked')
+  assert.match(captureGaps(ev('cart page did not load')).find((g) => g.area === 'cart').note, /one item added.*; cart page did not load/)
+})
+
+test('mobile checkout keeps its own reason when desktop got in', () => {
+  const ev = (mobileCheckoutNote) => ({ ...full, mobileCheckout: [], mobileCheckoutNote })
+  assert.equal(code(ev('remote browser: took too long (time limit reached before the mobile checkout)'), 'checkout', 'mobile'), 'timeout')
+  assert.equal(code(ev('our browser: bot check on the checkout'), 'checkout', 'mobile'), 'blocked')
+  assert.equal(code(ev(undefined), 'checkout', 'mobile'), 'other')
 })

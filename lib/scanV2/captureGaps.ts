@@ -24,6 +24,9 @@ type GapEvidence = {
   cartTest?: string
   checkoutNote?: string
   checkoutShippingNote?: string
+  cartPageNote?: string
+  mobileCartPageNote?: string
+  mobileCheckoutNote?: string
   cartKind?: string
   cartView?: unknown
   cartPage?: unknown[]
@@ -60,9 +63,18 @@ export function captureGaps(ev: GapEvidence): CaptureGap[] {
   const cartNote = ev.cartTest || ''
   const itemInCart = cartNote.startsWith('one item')
   const hasCart = { desktop: !!ev.cartView || !!ev.cartPage?.length, mobile: !!ev.mobileCartView || !!ev.mobileCartPage?.length }
+  const pageNote = { desktop: ev.cartPageNote, mobile: ev.mobileCartPageNote }
   for (const device of ['desktop', 'mobile'] as const) {
     if (hasCart[device]) continue
-    out.push({ area: 'cart', device, code: itemInCart ? 'cart_not_opened' : codeOf(cartNote), note: cartNote })
+    if (!itemInCart) {
+      out.push({ area: 'cart', device, code: codeOf(cartNote), note: cartNote })
+      continue
+    }
+    // the item is in the cart, no drawer opened, and the /cart page failed: the page's own reason
+    // (rate limit, bot check, time) says more than "not opened"; a redirect or 404 stays "not opened"
+    const p = pageNote[device]
+    const code = p ? codeOf(p) : 'other'
+    out.push({ area: 'cart', device, code: code === 'other' || code === 'not_run' ? 'cart_not_opened' : code, note: p ? `${cartNote}; ${p}` : cartNote })
   }
   const checkoutNote = ev.checkoutNote || ''
   const desktopCheckout = !!ev.checkout?.length
@@ -70,7 +82,7 @@ export function captureGaps(ev: GapEvidence): CaptureGap[] {
   if (!ev.mobileCheckout?.length) {
     // mobile checkout only runs after desktop got in: without desktop it shares desktop's reason
     out.push(desktopCheckout
-      ? { area: 'checkout', device: 'mobile', code: 'other', note: 'mobile checkout not captured' }
+      ? { area: 'checkout', device: 'mobile', code: ev.mobileCheckoutNote ? codeOf(ev.mobileCheckoutNote) : 'other', note: ev.mobileCheckoutNote || 'mobile checkout not captured' }
       : { area: 'checkout', device: 'mobile', code: codeOf(checkoutNote), note: checkoutNote })
   }
   return out
@@ -98,6 +110,9 @@ export function captureSummary(ev: GapEvidence) {
     cart: ev.cartTest,
     checkoutNote: ev.checkoutNote,
     checkoutShippingNote: ev.checkoutShippingNote,
+    cartPageNote: ev.cartPageNote,
+    mobileCartPageNote: ev.mobileCartPageNote,
+    mobileCheckoutNote: ev.mobileCheckoutNote,
     captureGaps: captureGaps(ev),
   }
 }
