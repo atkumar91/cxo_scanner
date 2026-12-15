@@ -1022,6 +1022,8 @@ export default function Home() {
     const e = q.get("email");
     // no answers: the questions live on cxo.studio/start
     if (!u || !e) {
+      if (window.location.hostname === "localhost" || window.location.hostname.startsWith("127.")
+    || process.env.NEXT_PUBLIC_VERCEL_ENV === "preview") return;
       const fr = q.get("locale") === "fr" || navigator.language?.startsWith("fr");
       window.location.replace(fr ? START_URL.replace("/start", "/fr/start") : START_URL);
       return;
