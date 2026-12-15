@@ -100,7 +100,7 @@ sequenceDiagram
 
 - Report screen: `GET /api/report/:id` (results by area, signed screenshot links).
 - Buyer actions: 3 rescans (`/api/report/:id/rescan`), thank-you page upload (`/api/report/upload`),
-  "Is this wrong?" (`/api/report/feedback` → email to the team).
+  "This looks wrong" (`/api/report/feedback` → email to the team, and a lab flag, see §7).
 - Second judge: `lib/fullReport/referee.ts`, 200 s cap. Where the two judges say the opposite, the
   checkpoint becomes "Worth checking" (`status: unknown`, `check: true`, `first`, `second`): out of
   the score, shown dashed. If the second judge is slow or fails, the page ships without it.
@@ -181,11 +181,21 @@ flowchart TD
   L --> ACC[Accuracy per checkpoint]
   ACC -->|90%+ on 5 stores, 3 if Measured| LIVE[Louis promotes to Live<br/>/api/lab/promote → Airtable]
   D -->|rule unclear| RW[Rewrite rule in Airtable<br/>re-judge, no new scan]
+  FL[Store owner: This looks wrong<br/>results page or report] -->|POST /api/flags| FP[Flags page]
+  FP -->|AI right / AI wrong = a label| L
 ```
+
+- Flags: "This looks wrong" on every finding of the results page (`POST /api/flags {jobId, checkpoint, comment}`)
+  and the report (`/api/report/feedback`). A flag points at the lab scan already saved for that scan, so the
+  screenshots are there; the answer and reason come from the stored results, never from the browser. Stored
+  in the lab bucket under `flags/<labId>__<checkpoint>` (`lib/lab/flagRules.ts`, `lib/lab/flags.ts`).
+  `/scan/lab/flags`: grouped by checkpoint, undecided first; "AI was right" / "AI was wrong" saves a lab label
+  (review mode) that the accuracy table counts; undo restores the earlier label. The accuracy list shows each
+  checkpoint's flags in the last 30 days.
 
 - Storage: Supabase bucket `test-scans` (screenshots, evidence, answers, labels). Only test scans send
   their lab id back to the results page (a lab id there means test mode: everything unlocked).
-- Pages (all need `?key=LAB_KEY`): `/scan/lab`, `/scan/lab/<id>`, `/scan/lab/queue`, `/scan/lab/disputes`, `/scan/lab/unsure`, `/scan/lab/calibration`,
+- Pages (all need `?key=LAB_KEY`): `/scan/lab`, `/scan/lab/<id>`, `/scan/lab/queue`, `/scan/lab/disputes`, `/scan/lab/unsure`, `/scan/lab/calibration`, `/scan/lab/flags`,
   `/scan/lab/review`, `/scan/lab/drafts`, `/scan/admin/leads`, `/scan/admin/prospects`.
 - Labelling (`lib/lab/labelling.ts`): keys P pass · F fail · N not relevant · U unsure (one-line reason required,
   listed for Louis on `/scan/lab/unsure`) · ← →. Desktop and mobile screenshots open on the part the checkpoint's

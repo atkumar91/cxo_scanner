@@ -17,6 +17,8 @@ import type { ScanRule } from '@/lib/conversionCheckpoints/getCheckpointRules'
 import { labelPath } from '@/lib/lab/labelling'
 import { captureGaps } from '@/lib/scanV2/captureGaps'
 
+import { collectPages, type LabFlag } from '@/lib/lab/flagRules'
+
 /** Which part of the evidence each saved image is, so it can be rebuilt for a re-judge. */
 type ImageRole = 'desktop' | 'mobile' | 'tab' | 'gallery' | 'mobileMenu' | 'cartHeader' | 'emptyCart' | 'cartView' | 'cartPage' | 'mobileCartView' | 'mobileCartPage' | 'checkout' | 'mobileCheckout'
 type StoredEvidence = Omit<Evidence, 'desktopTiles' | 'mobileTiles' | 'tabTiles' | 'galleryTile' | 'mobileMenu' | 'cartHeader' | 'emptyCart' | 'cartView' | 'cartPage' | 'mobileCartView' | 'mobileCartPage' | 'checkout' | 'mobileCheckout'>
@@ -494,3 +496,28 @@ export async function addTimings(scanId: string, timings: Record<string, number>
   await writeVersion(await bucket(), `timing/${safeId(scanId)}`, next)
 }
 
+// "This looks wrong" flags (lib/lab/flagRules.ts): one versioned folder per lab scan and checkpoint.
+const flagFolder = (labId: string, checkpoint: string) => `flags/${safeId(labId)}__${safeId(checkpoint)}`
+
+export async function getFlag(labId: string, checkpoint: string): Promise<LabFlag | null> {
+  return readLatest<LabFlag>(flagFolder(labId, checkpoint))
+}
+
+export async function saveFlag(f: LabFlag) {
+  await writeVersion(await bucket(), flagFolder(f.labId, f.checkpoint), f)
+}
+
+/** Every flag (newest version each), newest first. */
+export async function listFlags(limit = 5000): Promise<LabFlag[]> {
+  const store = await bucket()
+  // listed by name, not date: read every page, or whole lab id ranges would drop out past one page
+  const entries = await collectPages(async (offset, size) => {
+    const { data, error } = await store.list('flags', { limit: size, offset })
+    if (error) throw error
+    return data || []
+  }, 1000, limit)
+  const folders = entries.filter((d) => d.name && !d.name.endsWith('.json')).map((d) => `flags/${d.name}`)
+  const out: LabFlag[] = []
+  for (let i = 0; i < folders.length; i += 20) out.push(...((await Promise.all(folders.slice(i, i + 20).map((f) => readLatest<LabFlag>(f)))).filter(Boolean) as LabFlag[]))
+  return out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+}

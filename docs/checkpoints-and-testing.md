@@ -48,6 +48,10 @@ Labelling: label blind from the Airtable rules, one checkpoint across stores in 
 and they go Live). Not sure? U, with one line why: it lands on `/lab/unsure` for Louis. A new labeller first labels 3
 stores Louis labelled, with `?as=<name>`, and checks `/lab/calibration?as=<name>` (90%+ to label alone).
 
+Store owners' "This looks wrong" flags (results page and report) land on `/lab/flags`. Deciding one
+("AI was right" / "AI was wrong") saves a label on that scan, so it counts toward the 90% like any label;
+the lab's accuracy list shows each checkpoint's flags in the last 30 days.
+
 ## Test stores
 32 stores the full report was run on (Nov 2026): `docs/test-stores.csv`, with the last outcome and known issues.
 Open a report: `https://cxo.studio/scan/report?id=<report id>`.
