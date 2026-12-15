@@ -183,6 +183,9 @@ flowchart TD
   D -->|rule unclear| RW[Rewrite rule in Airtable<br/>re-judge, no new scan]
   FL[Store owner: This looks wrong<br/>results page or report] -->|POST /api/flags| FP[Flags page]
   FP -->|AI right / AI wrong = a label| L
+  L -->|Teach the AI: crop + answer + why| EX[Teaching examples<br/>max 3 per checkpoint]
+  EX -->|Measure: with vs without| ACC
+  EX -->|on only if it helped, under 90%| JUDGE[Judge shows them to the AI]
 ```
 
 - Flags: "This looks wrong" on every finding of the results page (`POST /api/flags {jobId, checkpoint, comment}`)
@@ -192,6 +195,12 @@ flowchart TD
   `/scan/lab/flags`: grouped by checkpoint, undecided first; "AI was right" / "AI was wrong" saves a lab label
   (review mode) that the accuracy table counts; undo restores the earlier label. The accuracy list shows each
   checkpoint's flags in the last 30 days.
+- Teaching examples (`lib/scanV2/examples.ts`): on a lab scan, "Teach the AI" crops a screenshot into an example
+  with the correct answer and one line why (max 3 per checkpoint, ≤ 768 px, ≤ 150 KB), stored in the lab bucket
+  under `teach/<checkpoint>` (never Airtable's customer-facing "Examples"). "Measure" on the lab home judges the
+  checkpoint again on its labelled scans with and without them (estimate first; costs tokens); they turn on only
+  when the checkpoint was under 90% and agreement went up. Active examples go into the main judge's request for
+  that checkpoint (`lib/lab/teach.ts`, cached 10 min); not the double check or the second judge.
 
 - Storage: Supabase bucket `test-scans` (screenshots, evidence, answers, labels). Only test scans send
   their lab id back to the results page (a lab id there means test mode: everything unlocked).

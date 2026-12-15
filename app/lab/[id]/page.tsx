@@ -532,7 +532,7 @@ export default function LabScan({ params }: { params: { id: string } }) {
             )}
             <div className="flex flex-col gap-3">
               {shownImages.map((img) => (
-                <ExampleCrop key={img.url} img={img} checkpointId={cp.id} checkpointTitle={cp.title} store={host} labKey={key} mobile={/^mobile/i.test(img.label)} onBroken={refreshImages} />
+                <ExampleCrop key={img.url} img={img} checkpointId={cp.id} checkpointTitle={cp.title} store={host} labKey={key} mobile={/^mobile/i.test(img.label)} onBroken={refreshImages} labId={scan.id} label={labels[cp.id]} note={notes[cp.id]} />
               ))}
               {!wholePage && focus.rest.length > 0 && (
                 <button type="button" onClick={() => setWholePage(true)} className="self-start rounded-[var(--radius-md)] border border-[var(--border)] px-3 py-2 text-sm text-[var(--text-muted)] hover:text-[var(--text)]">

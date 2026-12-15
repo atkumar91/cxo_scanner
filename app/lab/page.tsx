@@ -6,6 +6,7 @@ import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { api } from '@/lib/base'
 import { MIN_LABELS, TARGET, VERDICT_LABEL, type Verdict } from '@/lib/lab/verdict'
+import { TeachBlock, TeachSummary, type LabTeachSet } from './TeachBlock'
 
 type Source = 'test' | 'free' | 'report'
 type ScanRow = { id: string; url: string; createdAt: string; niche: string; checkpoints: number; labelled: number; source?: Source; live?: string; email?: string; revenue?: string; fails?: number; checks?: number; costUsd?: number }
@@ -47,6 +48,8 @@ export default function LabHome() {
   const [newUrl, setNewUrl] = useState('')
   const [scanning, setScanning] = useState('')
   const [tab, setTab] = useState<Source>('test')
+  // teaching examples per checkpoint (Louis's past corrections, shown to the AI once measured)
+  const [teach, setTeach] = useState<Record<string, LabTeachSet>>({})
 
   /** Test scan of any URL from the lab: Live and Draft checkpoints, saved here for labelling (2 to 3 minutes). */
   const startScan = async (e: React.FormEvent) => {
@@ -96,11 +99,16 @@ export default function LabHome() {
     }
   }
 
-  const load = (k: string) =>
-    fetch(api(`/lab/scans${k ? `?key=${encodeURIComponent(k)}` : ''}`))
+  const load = (k: string) => {
+    fetch(api(`/lab/teach${k ? `?key=${encodeURIComponent(k)}` : ''}`))
+      .then((r) => (r.ok ? r.json() : { sets: [] }))
+      .then((d: { sets?: LabTeachSet[] }) => setTeach(Object.fromEntries((d.sets || []).map((s) => [s.checkpoint, s]))))
+      .catch(() => {})
+    return fetch(api(`/lab/scans${k ? `?key=${encodeURIComponent(k)}` : ''}`))
       .then(async (r) => (r.ok ? r.json() : Promise.reject(new Error((await r.json().catch(() => ({})))?.error || String(r.status)))))
       .then(setData)
       .catch((e) => setError(String(e.message || e)))
+  }
 
   useEffect(() => {
     const k = new URLSearchParams(window.location.search).get('key') || ''
@@ -341,6 +349,7 @@ export default function LabHome() {
                         <span className="w-24 text-right text-xs text-[var(--text-muted)]" title="Flagged by store owners (This looks wrong) in the last 30 days">
                           {data.flags30?.[a.id]?.total ? <>{data.flags30[a.id].total} flag{data.flags30[a.id].total === 1 ? '' : 's'}{data.flags30[a.id].undecided ? <b className="text-[var(--text)]"> ({data.flags30[a.id].undecided} new)</b> : ''}</> : '–'}
                         </span>
+                        <TeachSummary set={teach[a.id]} />
                         <span className="w-36 text-right text-sm text-[var(--text-muted)]" title="Stores where the scanner could not check this one are left out of the score">
                           {a.agree}/{a.labelled}
                           {a.unknown ? ` · ${a.unknown} not checked` : ''}
@@ -372,6 +381,7 @@ export default function LabHome() {
                               </Link>
                             )}
                           </div>
+                          <TeachBlock checkpoint={a.id} set={teach[a.id]} labKey={key} onChange={(s) => setTeach((t) => { const n = { ...t }; if (s) n[a.id] = s; else delete n[a.id]; return n })} />
                           {a.mismatches.length === 0 && <span className="text-[var(--text-muted)]">No disagreement with your labels.</span>}
                           {a.mismatches.map((m, i) => (
                             <Link key={i} href={`/lab/${m.scan}${q ? `${q}&` : '?'}compare=1#${a.id}`} className="flex gap-3 hover:underline">

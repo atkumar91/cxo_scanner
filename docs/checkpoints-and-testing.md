@@ -52,6 +52,10 @@ Store owners' "This looks wrong" flags (results page and report) land on `/lab/f
 ("AI was right" / "AI was wrong") saves a label on that scan, so it counts toward the 90% like any label;
 the lab's accuracy list shows each checkpoint's flags in the last 30 days.
 
+Under 90%? Teach it: on a mismatch, "Teach the AI" saves a cropped example with the correct answer and why
+(max 3). "Measure" on the lab home re-judges the checkpoint with and without them and keeps them only when the
+score goes up; the row then shows "examples 2/3 · on · 62% → 81%".
+
 ## Test stores
 32 stores the full report was run on (Nov 2026): `docs/test-stores.csv`, with the last outcome and known issues.
 Open a report: `https://cxo.studio/scan/report?id=<report id>`.
