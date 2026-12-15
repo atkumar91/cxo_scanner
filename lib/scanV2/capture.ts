@@ -88,7 +88,7 @@ const NOT_FOUND = /\b404\b|page not found|pagina niet gevonden|page introuvable|
  * (below the header and announcement bar) twice, 7 seconds apart, without touching the page.
  * A video playing does not count as a slide change; a rotating announcement bar is outside the zone.
  */
-async function heroMotion(page: Page) {
+export async function heroMotion(page: Page) {
   await page.evaluate(() => window.scrollTo(0, 0)).catch(() => {})
   const read = () =>
     page.evaluate(() => {
@@ -305,7 +305,7 @@ async function dropdownProbe(page: Page) {
   return { items: tested.filter((t) => t.opened !== 'no').length, tried: items.length, tested }
 }
 
-async function desktopProbes(page: Page, entryRedirects: number) {
+export async function desktopProbes(page: Page, entryRedirects: number) {
   const out: Record<string, unknown> = { entryRedirects }
   out.linkRedirects = await page
     .evaluate(async () => {
@@ -2019,7 +2019,7 @@ export async function prepare(page: Page) {
  * rejecting is one tap, like accepting. Our servers sit outside the EU, so many stores show no banner
  * at all to the scanner: `found: false` then means "not seen", never "the store has none".
  */
-async function readCookieBanner(page: Page) {
+export async function readCookieBanner(page: Page) {
   return page.evaluate(() => {
     const KNOWN = '#onetrust-banner-sdk,#onetrust-consent-sdk,#didomi-host,#usercentrics-root,#CybotCookiebotDialog,[id*="cookie" i],[class*="cookie" i],[class*="consent" i],[id*="consent" i],[class*="shopify-pc__banner" i]'
     const vw = window.innerWidth
@@ -2258,17 +2258,29 @@ export type SeoTags = {
   title: string
   description: string | null
   productName: string
-  home: { title: string; description: string | null } | null
-  other: { url: string; title: string; description: string | null } | null
+  /** Share preview (Open Graph) tags: what Facebook, WhatsApp, iMessage… show when the link is shared. */
+  og: { image: string | null; title: string | null; type: string | null }
+  home: { title: string; description: string | null; ogImage?: string | null } | null
+  other: { url: string; title: string; description: string | null; ogImage?: string | null } | null
 }
 export async function readSeoTags(page: Page): Promise<SeoTags> {
   return page.evaluate(async () => {
     const clean = (t: string | null | undefined) => (t || '').replace(/\s+/g, ' ').trim()
+    const meta = (doc: Document, sel: string) => {
+      const el = doc.querySelector(sel)
+      return el ? clean(el.getAttribute('content')) || null : null
+    }
     const tagsOf = (doc: Document) => ({
       title: clean(doc.querySelector('title')?.textContent),
       description: doc.querySelector('meta[name="description" i]') ? clean(doc.querySelector('meta[name="description" i]')?.getAttribute('content')) : null,
+      ogImage: meta(doc, 'meta[property="og:image"], meta[property="og:image:secure_url"], meta[name="og:image"]'),
     })
-    const here = tagsOf(document)
+    const { ogImage: hereOgImage, ...here } = tagsOf(document)
+    const og = {
+      image: hereOgImage,
+      title: meta(document, 'meta[property="og:title"], meta[name="og:title"]'),
+      type: meta(document, 'meta[property="og:type"], meta[name="og:type"]'),
+    }
     // the product's name: structured data first, then the page's main heading, then the share title
     let productName = ''
     for (const sc of Array.from(document.querySelectorAll('script[type="application/ld+json"]'))) {
@@ -2307,8 +2319,336 @@ export async function readSeoTags(page: Page): Promise<SeoTags> {
       }
     })()
     const [home, other] = await Promise.all([fetchTags(root), otherUrl ? fetchTags(otherUrl) : Promise.resolve(null)])
-    return { ...here, productName, home, other: other && otherUrl ? { url: otherUrl, ...other } : null }
+    // a bot check or rate-limit page fetched in the background is not the store's page: never compare with it
+    const WALL = /verify your browser|security check|just a moment|attention required|access denied|too many requests/i
+    const real = <T extends { title: string } | null>(t: T) => (t && !WALL.test(t.title) ? t : null)
+    return { ...here, productName, og, home: real(home), other: other && otherUrl ? real({ url: otherUrl, ...other }) : null }
   })
+}
+
+/**
+ * Page-code checks read on the open page (desktop and phone): icon-only buttons and their accessible
+ * names, videos playing with sound, and order-tracking links in the header, menus and footer.
+ */
+export type PageChecks = {
+  icons: { kind: 'search' | 'cart' | 'menu' | 'close' | 'account' | 'other'; named: boolean; name: string; where: string }[]
+  videos: { total: number; playingWithSound: number; playingMuted: number; examples: string[] }
+  trackOrder: { lang: string; links: { text: string; href: string; where: string; account: boolean }[] }
+}
+export async function readPageChecks(page: Page): Promise<PageChecks> {
+  return page.evaluate(() => {
+    const clean = (t: string | null | undefined) => (t || '').replace(/\s+/g, ' ').trim()
+    const shown = (el: Element) => {
+      const r = el.getBoundingClientRect()
+      const st = getComputedStyle(el)
+      return r.width > 4 && r.height > 4 && st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity) > 0.05
+    }
+    // ---- icon-only buttons: in the header (and any dialog that is open), no text a screen reader reads
+    const header = Array.from(document.querySelectorAll('header, [role="banner"], #shopify-section-header, [class*="header" i]')).filter((h) => {
+      const r = h.getBoundingClientRect()
+      return r.top < 250 && r.height > 20 && r.height < 400
+    })
+    const dialogs = Array.from(document.querySelectorAll('[role="dialog"], dialog[open], [aria-modal="true"]')).filter(shown)
+    const accName = (el: Element): string => {
+      const aria = el.getAttribute('aria-label')
+      if (aria && clean(aria)) return clean(aria)
+      const by = el.getAttribute('aria-labelledby')
+      if (by) {
+        const t = by.split(/\s+/).map((id) => clean(document.getElementById(id)?.textContent)).join(' ').trim()
+        if (t) return t
+      }
+      // any text inside, also visually hidden text (screen readers read it; innerText keeps clipped text,
+      // textContent keeps display:none text which screen readers skip, so innerText it is)
+      const txt = clean((el as HTMLElement).innerText)
+      if (txt) return txt
+      const alt = Array.from(el.querySelectorAll('img[alt]')).map((i) => clean(i.getAttribute('alt'))).find(Boolean)
+      if (alt) return alt
+      const svgTitle = clean(el.querySelector('svg title')?.textContent)
+      if (svgTitle && !el.querySelector('svg[aria-hidden="true"] title')) return svgTitle
+      const title = el.getAttribute('title')
+      if (title && clean(title)) return clean(title)
+      if (el instanceof HTMLInputElement && clean(el.value)) return clean(el.value)
+      return ''
+    }
+    const kindOf = (el: Element) => {
+      const sig = `${el.getAttribute('href') || ''} ${el.id} ${el.getAttribute('class') || ''} ${el.getAttribute('aria-controls') || ''} ${el.getAttribute('data-action') || ''} ${Array.from(el.attributes).filter((a) => a.name.startsWith('data-')).map((a) => a.name).join(' ')} ${el.closest('[class*="search" i], [id*="search" i]') ? 'search' : ''} ${el.querySelector('use')?.getAttribute('href') || el.querySelector('use')?.getAttribute('xlink:href') || ''} ${el.querySelector('svg')?.getAttribute('class') || ''}`.toLowerCase()
+      if (/close|dismiss/.test(sig)) return 'close' as const
+      if (/search|predictive/.test(sig)) return 'search' as const
+      if (/cart|bag|basket|minicart/.test(sig)) return 'cart' as const
+      if (/menu|hamburger|nav-?toggle|navigation|burger|drawer-open|offcanvas/.test(sig)) return 'menu' as const
+      if (/account|login|customer|user|profile/.test(sig)) return 'account' as const
+      return 'other' as const
+    }
+    const icons: PageChecks['icons'] = []
+    const seenEls = new Set<Element>()
+    for (const [where, roots] of [['header', header], ['dialog', dialogs]] as const) {
+      for (const root of roots) {
+        for (const el of Array.from(root.querySelectorAll('a[href], button, [role="button"], summary, input[type="submit"], input[type="image"]'))) {
+          if (seenEls.has(el) || !shown(el)) continue
+          // a parent already counted (header inside header): skip
+          if ((el as HTMLElement).closest('[aria-hidden="true"]')) continue
+          // icon-only: draws an icon, and shows no words
+          const hasIcon = !!el.querySelector('svg, img, i, [class*="icon" i]') || /icon/i.test(el.getAttribute('class') || '')
+          const visible = clean((el as HTMLElement).innerText)
+          const visibleWords = visible && Array.from(el.querySelectorAll('*')).concat([el]).some((n) => Array.from(n.childNodes).some((c) => c.nodeType === 3 && clean(c.textContent).length > 1 && shown(n)) && (n as HTMLElement).getBoundingClientRect().width > 8 && getComputedStyle(n).clip === 'auto' && getComputedStyle(n).clipPath === 'none' && (n as HTMLElement).getBoundingClientRect().height > 8)
+          if (!hasIcon || visibleWords) continue
+          seenEls.add(el)
+          const name = accName(el)
+          // a name needs words: a cart badge's "0" alone is read as "zero", not as "cart"
+          icons.push({ kind: kindOf(el), named: /\p{L}{2,}/u.test(name), name: name.slice(0, 40), where })
+        }
+      }
+    }
+    // ---- videos: playing now, with sound?
+    const vids = Array.from(document.querySelectorAll('video')) as HTMLVideoElement[]
+    const playing = vids.filter((v) => !v.paused && !v.ended && v.readyState > 2 && v.currentTime > 0)
+    const loud = playing.filter((v) => !v.muted && v.volume > 0)
+    const videos = {
+      total: vids.length + document.querySelectorAll('iframe[src*="youtube"], iframe[src*="vimeo"], iframe[data-src*="youtube"]').length,
+      playingWithSound: loud.length,
+      playingMuted: playing.length - loud.length,
+      examples: loud.slice(0, 3).map((v) => (v.currentSrc || v.src || '').split('?')[0].slice(-80)),
+    }
+    // embedded players asked to autoplay with sound (browsers usually block it, so we only note it)
+    // ---- order-tracking links: header, menus (also closed ones), footer
+    const TRACK = /track|tracking|order ?status|where.{0,8}order|wismo|suivi|suivre|traçage|volg|track ?& ?trace|bestelling|sendungsverfolgung|bestellstatus|verfolg|seguimiento|rastre|estado del pedido|traccia|tracciamento|stato dell.ordine|śledź|śledzenie|spåra|spor|seuranta|sledování/i
+    const zones = Array.from(document.querySelectorAll('header, nav, footer, [role="banner"], [role="navigation"], [role="contentinfo"], [class*="header" i], [class*="footer" i], [class*="menu" i], [class*="drawer" i]'))
+    const links: PageChecks['trackOrder']['links'] = []
+    const hrefs = new Set<string>()
+    for (const z of zones) {
+      const where = z.closest('footer, [role="contentinfo"], [class*="footer" i]') ? 'footer' : z.closest('header, [role="banner"], [class*="header" i]') ? 'header' : 'menu'
+      for (const a of Array.from(z.querySelectorAll('a[href]')) as HTMLAnchorElement[]) {
+        const text = clean(a.textContent || a.getAttribute('aria-label'))
+        const href = a.href
+        if (hrefs.has(href) || text.length > 60) continue
+        const path = (() => { try { return new URL(href).pathname + new URL(href).hostname } catch { return href } })()
+        if (!TRACK.test(text) && !/track|tracking|order-status|orderstatus|suivi|sendungsverfolgung|aftership|parcelpanel|17track|wonderment|malomo|narvar|route\.com|seguimiento/i.test(path)) continue
+        // "Track & Trace" style words in a product name or a blog title are not tracking links
+        if (/\/(products|collections|blogs)\//.test(path)) continue
+        hrefs.add(href)
+        links.push({ text: text.slice(0, 50), href: href.slice(0, 120), where, account: /\/account(\/|$|\?)|\/login|customer_authentication|shopify\.com\/\d+\/account/i.test(href) })
+      }
+    }
+    return { icons, videos, trackOrder: { lang: (document.documentElement.lang || '').slice(0, 5).toLowerCase(), links: links.slice(0, 10) } }
+  })
+}
+
+/**
+ * How shoppers log in, read from the store's login address on the server (no tab): Shopify's new
+ * customer accounts send a one-time code by email; the classic login asks for a password (with
+ * "Sign in with Shop" as a code option when the theme shows it); no login page = no accounts.
+ */
+export async function measureLogin(pageUrl: string): Promise<{ kind: 'code' | 'password' | 'password+shop' | 'none' | 'unknown'; detail: string }> {
+  const origin = new URL(pageUrl).origin
+  const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36'
+  const get = (url: string) => fetch(url, { redirect: 'manual', headers: { 'User-Agent': UA, Accept: 'text/html' }, signal: AbortSignal.timeout(8000) })
+  try {
+    let url = `${origin}/account/login`
+    for (let hop = 0; hop < 4; hop++) {
+      const r = await get(url)
+      const loc = r.headers.get('location')
+      if (r.status >= 300 && r.status < 400 && loc) {
+        const next = new URL(loc, url)
+        // new customer accounts: shopify.com/<shop id>/account, or account.<store domain>, or the
+        // authentication route that starts the email-code login
+        if (/(^|\.)shopify\.com$/i.test(next.hostname) && /\/\d+\/account|authentication/i.test(next.pathname)) return { kind: 'code', detail: `login goes to ${next.hostname}${next.pathname}` }
+        if (/^account\./i.test(next.hostname) || /customer_authentication|\/authentication\//i.test(next.pathname)) return { kind: 'code', detail: `login goes to ${next.hostname}${next.pathname}` }
+        // the store's own login moved (locale folder, a theme route): follow it
+        if (next.origin === origin || next.hostname.endsWith(new URL(origin).hostname.replace(/^www\./, ''))) { url = next.href; continue }
+        return { kind: 'unknown', detail: `login redirects to ${next.hostname}` }
+      }
+      if (r.status === 404) return { kind: 'none', detail: 'the store has no login page (404)' }
+      if (!r.ok) return { kind: 'unknown', detail: `login page answered ${r.status}` }
+      const html = await r.text()
+      // a bot check page is not a login page
+      if (/verify you are human|checking your browser|just a moment|captcha/i.test(html.slice(0, 20000)) && !/customer\[password\]/i.test(html)) return { kind: 'unknown', detail: 'bot check on the login page' }
+      const password = /type=["']?password|customer\[password\]/i.test(html)
+      const shop = /shop-login-button|sign in with shop|signin-with-shop|shop_pay_login|login-with-shop/i.test(html)
+      if (password) return shop ? { kind: 'password+shop', detail: 'password form with "Sign in with Shop"' } : { kind: 'password', detail: 'password form only' }
+      if (/one-time code|verification code|code de vérification|send code|envoyer le code|login code|magic link/i.test(html)) return { kind: 'code', detail: 'login page asks for an email and a code' }
+      return { kind: 'unknown', detail: 'login page without a password field or a code login we know' }
+    }
+    return { kind: 'unknown', detail: 'too many redirects' }
+  } catch (e) {
+    return { kind: 'unknown', detail: `login check failed (${String((e as Error)?.message || e).slice(0, 50)})` }
+  }
+}
+
+/**
+ * Can the shopper zoom into the main product image? In a private window: hover the main image (zoom
+ * lens), click it (lightbox), and try a "zoom" button. A zoom counts when a larger view of the image
+ * opens; it is sharp when the image file is at least as wide as it is shown.
+ */
+export async function measureZoom(browser: LaunchedBrowser, url: string): Promise<{ zoom: 'lightbox' | 'hover' | 'none' | 'unclear'; shownPx?: number; filePx?: number; detail: string; ms: number }> {
+  const t0 = Date.now()
+  let ctx: Awaited<ReturnType<LaunchedBrowser['createBrowserContext']>> | null = null
+  const run = async () => {
+    ctx = await browser.createBrowserContext()
+    const page = await ctx.newPage()
+    await page.setViewport({ width: DESKTOP.width, height: DESKTOP.height })
+    await prepare(page)
+    await open(page, url)
+    await new Promise((r) => setTimeout(r, 1000))
+    await cleanPage(page)
+    await liftPopupHiding(page)
+    await page.evaluate(() => window.scrollTo(0, 0)).catch(() => {})
+    // the main product image: the largest image in the first screen
+    const main = await page.evaluate(() => {
+      const imgs = (Array.from(document.querySelectorAll('img')) as HTMLImageElement[]).filter((i) => {
+        const r = i.getBoundingClientRect()
+        const st = getComputedStyle(i)
+        return r.width > 200 && r.height > 200 && r.top < innerHeight && r.bottom > 0 && st.visibility !== 'hidden' && Number(st.opacity) > 0.3 && !i.closest('header, footer')
+      })
+      const big = imgs.sort((a, b) => b.getBoundingClientRect().width * b.getBoundingClientRect().height - a.getBoundingClientRect().width * a.getBoundingClientRect().height)[0]
+      if (!big) return null
+      big.setAttribute('data-cxo-main', '1')
+      const r = big.getBoundingClientRect()
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height }
+    }).catch(() => null)
+    if (!main) return { zoom: 'unclear' as const, detail: 'no main product image found in the first screen' }
+    // what is on screen now: images and their shown size, and visible zoom/lightbox layers
+    const snapshot = () => page.evaluate(() => {
+      const out: { key: string; w: number; h: number; natural: number }[] = []
+      for (const i of Array.from(document.querySelectorAll('img')) as HTMLImageElement[]) {
+        const r = i.getBoundingClientRect()
+        const st = getComputedStyle(i)
+        if (r.width < 150 || r.bottom < 0 || r.top > innerHeight || st.visibility === 'hidden' || Number(st.opacity) < 0.3) continue
+        out.push({ key: (i.currentSrc || i.src).split('?')[0].replace(/_\d+x\d*|_\d*x\d+/g, ''), w: Math.round(r.width), h: Math.round(r.height), natural: i.naturalWidth })
+      }
+      // zoom lenses often draw the large image as a background
+      for (const el of Array.from(document.querySelectorAll('[class*="zoom" i], [class*="lens" i], [class*="magnif" i], .drift-zoom-pane, .zoomImg, [class*="pswp" i], [class*="lightbox" i], [class*="fancybox" i], [class*="glightbox" i]'))) {
+        const r = el.getBoundingClientRect()
+        const st = getComputedStyle(el)
+        if (r.width < 150 || r.height < 150 || st.visibility === 'hidden' || st.display === 'none' || Number(st.opacity) < 0.3) continue
+        out.push({ key: `layer:${(el.getAttribute('class') || '').slice(0, 40)}`, w: Math.round(r.width), h: Math.round(r.height), natural: 0 })
+      }
+      const m = document.querySelector('[data-cxo-main]') as HTMLImageElement | null
+      const mt = m ? getComputedStyle(m).transform : 'none'
+      const scale = mt && mt !== 'none' ? Number((mt.match(/matrix\(([^,]+)/) || [])[1] || 1) : 1
+      return { out, scale }
+    }).catch(() => ({ out: [] as { key: string; w: number; h: number; natural: number }[], scale: 1 }))
+    const base = await snapshot()
+    const grew = (now: Awaited<ReturnType<typeof snapshot>>) => {
+      if (now.scale > 1.2) return { w: main.w * now.scale, natural: 0 }
+      // a new layer, or an image now shown much larger than the main image was
+      const bigger = now.out.filter((o) => o.w * o.h > main.w * main.h * 1.3 && !base.out.some((b) => b.key === o.key && b.w === o.w))
+      return bigger.sort((a, b) => b.w * b.h - a.w * a.h)[0] || null
+    }
+    // 1) hover: a zoom lens or an image that scales up under the mouse
+    await page.mouse.move(main.x - 40, main.y - 40)
+    await page.mouse.move(main.x + 30, main.y + 20, { steps: 6 })
+    await new Promise((r) => setTimeout(r, 900))
+    let hit = grew(await snapshot())
+    if (hit) return { zoom: 'hover' as const, shownPx: Math.round(hit.w), filePx: hit.natural || undefined, detail: 'the image zooms in under the mouse' }
+    // 2) click the image: a lightbox or a zoomed view
+    const urlBefore = page.url()
+    await page.mouse.click(main.x, main.y)
+    await new Promise((r) => setTimeout(r, 1800))
+    if (page.url().split('#')[0] !== urlBefore.split('#')[0]) return { zoom: 'unclear' as const, detail: 'clicking the image opened another page' }
+    hit = grew(await snapshot())
+    if (hit) return { zoom: 'lightbox' as const, shownPx: Math.round(hit.w), filePx: hit.natural || undefined, detail: 'clicking the image opens a larger view' }
+    // 3) a zoom / enlarge button near the gallery
+    const btn = await page.evaluate(() => {
+      const b = (Array.from(document.querySelectorAll('button, a, [role="button"]')) as HTMLElement[]).find((el) => {
+        const t = `${el.getAttribute('aria-label') || ''} ${el.getAttribute('title') || ''} ${el.getAttribute('class') || ''} ${el.innerText || ''}`
+        const r = el.getBoundingClientRect()
+        return /zoom|enlarge|agrandir|vergroot|vergrößern|ampliar|ingrandisci|full ?screen|plein écran/i.test(t) && r.width > 10 && r.top < innerHeight && r.bottom > 0
+      })
+      if (!b) return null
+      const r = b.getBoundingClientRect()
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+    }).catch(() => null)
+    if (btn) {
+      await page.mouse.click(btn.x, btn.y)
+      await new Promise((r) => setTimeout(r, 1800))
+      hit = grew(await snapshot())
+      if (hit) return { zoom: 'lightbox' as const, shownPx: Math.round(hit.w), filePx: hit.natural || undefined, detail: 'the zoom button opens a larger view' }
+    }
+    return { zoom: 'none' as const, detail: btn ? 'hover, click and the zoom button showed no larger view' : 'hover and click showed no larger view' }
+  }
+  try {
+    const p = run()
+    p.catch(() => {})
+    const r = await Promise.race([p, new Promise<{ zoom: 'unclear'; detail: string }>((res) => setTimeout(() => res({ zoom: 'unclear', detail: 'took too long' }), 25000))])
+    return { ...r, ms: Date.now() - t0 }
+  } catch (e) {
+    return { zoom: 'unclear', detail: `failed (${String((e as Error)?.message || e).slice(0, 60)})`, ms: Date.now() - t0 }
+  } finally {
+    const c = ctx as { close: () => Promise<void> } | null
+    if (c) await Promise.race([c.close().catch(() => {}), new Promise((r) => setTimeout(r, 3000))])
+  }
+}
+
+/**
+ * Collection pages, desktop: does a product card show another image when hovered? The first product
+ * cards are hovered one by one; a card counts as "changes" when a different picture becomes visible
+ * (not the same one zoomed). The product's image count comes from Shopify's product data.
+ */
+export async function measureCardHover(page: Page): Promise<{ cards: { handle: string; images: number | null; changed: boolean }[] } | null> {
+  await clearOverlays(page).catch(() => {})
+  await page.evaluate(() => window.scrollTo(0, 0)).catch(() => {})
+  const cards = await page.evaluate(() => {
+    const seen = new Set<string>()
+    const out: { handle: string; x: number; y: number; idx: number }[] = []
+    const links = (Array.from(document.querySelectorAll('a[href*="/products/"]')) as HTMLAnchorElement[]).filter((a) => !a.closest('header, footer, nav, [class*="drawer" i], [class*="menu" i]'))
+    links.forEach((a, idx) => {
+      const handle = (a.pathname.split('/products/')[1] || '').split(/[/?#]/)[0]
+      if (!handle || seen.has(handle)) return
+      // the card: the link's nearest box that holds an image
+      const card = (a.querySelector('img') ? a : a.closest('li, article, [class*="card" i], [class*="product" i]')) as HTMLElement | null
+      const img = card?.querySelector('img')
+      if (!card || !img) return
+      const r = img.getBoundingClientRect()
+      if (r.width < 120 || r.height < 120) return
+      seen.add(handle)
+      card.setAttribute('data-cxo-card', String(out.length))
+      out.push({ handle, x: r.left + r.width / 2, y: r.top + window.scrollY + r.height / 2, idx })
+    })
+    return out.slice(0, 4)
+  }).catch(() => [] as { handle: string; x: number; y: number; idx: number }[])
+  if (!cards.length) return null
+  const visibleImages = (i: number) => page.evaluate((i: number) => {
+    const card = document.querySelector(`[data-cxo-card="${i}"]`)
+    if (!card) return [] as string[]
+    return (Array.from(card.querySelectorAll('img')) as HTMLImageElement[])
+      .filter((img) => {
+        const r = img.getBoundingClientRect()
+        const st = getComputedStyle(img)
+        // on top and visible at the card's centre: what the shopper sees
+        return r.width > 80 && st.visibility !== 'hidden' && Number(st.opacity) > 0.5
+      })
+      .map((img) => (img.currentSrc || img.src).split('?')[0].replace(/_\d+x\d*|_\d*x\d+|-\d+x\d+(?=\.)/g, ''))
+  }, i).catch(() => [] as string[])
+  const out: { handle: string; images: number | null; changed: boolean }[] = []
+  for (let i = 0; i < cards.length; i++) {
+    const c = cards[i]
+    await page.evaluate((y: number) => window.scrollTo(0, Math.max(0, y - 400)), c.y).catch(() => {})
+    await page.mouse.move(5, 5)
+    await new Promise((r) => setTimeout(r, 300))
+    const before = await visibleImages(i)
+    const pos = await page.evaluate((i: number) => {
+      const img = document.querySelector(`[data-cxo-card="${i}"] img`)
+      const r = img?.getBoundingClientRect()
+      return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null
+    }, i).catch(() => null)
+    if (!pos) continue
+    await page.mouse.move(pos.x, pos.y, { steps: 5 })
+    await new Promise((r) => setTimeout(r, 900))
+    const after = await visibleImages(i)
+    const changed = after.some((k) => !before.includes(k)) || (before.length > 0 && !after.includes(before[0]) && after.length > 0)
+    const images = await page.evaluate(async (h: string) => {
+      try {
+        const root = ((window as any).Shopify?.routes?.root as string | undefined) || '/'
+        const r = await fetch(`${root.replace(/\/?$/, '/')}products/${h}.js`)
+        return r.ok ? ((await r.json()).images || []).length : null
+      } catch {
+        return null
+      }
+    }, c.handle).catch(() => null)
+    out.push({ handle: c.handle, images, changed })
+  }
+  await page.mouse.move(5, 5).catch(() => {})
+  return { cards: out }
 }
 
 /** What a shopper sees right after clicking "Add to cart" (desktop). */
@@ -3335,6 +3675,8 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
     // page check: is this really the product page?
     const status = res?.status() ?? 200
     const finalUrl = desktop.url()
+    // how shoppers log in (email code or password): the store's login address, read on the server, no tab
+    const loginP = opts.extended ? measureLogin(finalUrl).catch(() => null) : null
     const title = await desktop.title().catch(() => '')
     const bodyText = await desktop.evaluate(() => document.body?.innerText || '').catch(() => '')
     if (status === 404 || status === 410 || NOT_FOUND.test(title))
@@ -3431,6 +3773,7 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
         if (detectPageTypeFromUrl(finalUrl) === 'product') mobileFacts.stickyAtc = await measureStickyAtc(mobile).catch(() => null)
         if (detectPageTypeFromUrl(finalUrl) === 'product') mobileFacts.priceDisplay = await measurePriceDisplay(mobile).catch(() => null)
         mobileFacts.headerSearch = await measureHeaderSearch(mobile).catch(() => null)
+        mobileFacts.pageChecks = await readPageChecks(mobile).catch(() => null)
         // the hero can be a slider on phones only (some themes show one slide on desktop)
         if (homePath) mobileFacts.heroMotion = await heroMotion(mobile).catch(() => undefined)
         // a chat widget (live or AI) in the page code: it often only draws its bubble after a delay or a scroll
@@ -3532,6 +3875,12 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
       throw new PageCheckError('unreachable', "We couldn't read this page: it kept reloading or blocked our visit. Try again, or try another product URL.")
     const isShopify = await desktop.evaluate(() => !!(window as any).Shopify).catch(() => false)
     if (opts.extended) (facts as Record<string, unknown>).hover = await measureHover(desktop).catch(() => [])
+    // icon labels, videos with sound, order-tracking links: read from the page code (< 1 s)
+    ;(facts as Record<string, unknown>).pageChecks = await readPageChecks(desktop).catch(() => null)
+    if (opts.extended) {
+      // collection pages: a second image when a product card is hovered
+      if (detectPageTypeFromUrl(finalUrl) === 'category') (facts as Record<string, unknown>).cardHover = await Promise.race([measureCardHover(desktop), new Promise<null>((r) => setTimeout(() => r(null), 15000))]).catch(() => null)
+    }
     if (opts.extended) {
       ;(facts as Record<string, unknown>).probes = await desktopProbes(desktop, res?.request().redirectChain().length ?? 0).catch(() => null)
       await cleanPage(desktop)
@@ -3623,6 +3972,8 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
 
     // "Is it obvious the product was added to the cart?": click Add to cart in a private window and watch,
     // alongside the phone visit (two tabs at most, as on free scans). Product pages, full reports and lab scans.
+    // product pages: can the main image be zoomed (private window, after the add-to-cart window closes: two tabs at most)
+    const zoomP = opts.extended && detectPageTypeFromUrl(finalUrl) === 'product' ? 'pending' : null
     const atcP = opts.extended && detectPageTypeFromUrl(finalUrl) === 'product'
       ? addToCartFeedback(browser, finalUrl, {
           cookies: home ? [
@@ -3631,7 +3982,13 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
           ] : [],
         })
       : null
+    const zoomRun = zoomP ? (atcP ?? Promise.resolve(null)).then(() => measureZoom(browser, finalUrl)).catch(() => null) : null
     await (mobileP ?? runMobile())
+    if (zoomRun) {
+      ;(facts as Record<string, unknown>).zoom = await zoomRun
+      if (process.env.SCANV2_DEBUG) console.log('[zoom]', JSON.stringify((facts as Record<string, unknown>).zoom))
+    }
+    if (loginP) (facts as Record<string, unknown>).login = await loginP
     if (atcP) {
       const { tile: _tile, ...atc } = await atcP
       ;(facts as Record<string, unknown>).addToCartFeedback = atc

@@ -95,9 +95,9 @@ ID is the stable key). Difficulty: 🟢 easy · 🟡 medium · 🔴 hard.
 | 6 | Search results: grid, prices, filters | row 5 · `recWctdeyEyTRSFcU` (+ rows 43 `recabn64gTwNLfVr6`, 44 `recUUD0aehm1xJOs6`) | Measured / AI + measured | 🔴 | Not started |
 | 7 | Filter updates without a page reload | row 12 · `recXEoY42x4W6qMHr` | Measured | 🔴 | Not started |
 | 8 | Open a product, press back: same place | row 54 · `recyPpqNFeKRCelUJ` | Measured | 🔴 | Not started |
-| 9 | Product image: can you zoom | row 17 · `reckvvOz1p1ZbqVVZ` | Measured | 🟡 | Not started |
-| 10 | Product card: second image on hover (desktop) | row 53 · `recZUvxgGB6npoWxc` | Measured | 🟡 | Not started |
-| 11 | Switch tab: tab title changes (desktop) | row 41 · `rec4FB41t10SPslqM` | Measured | 🟢 | Not started |
+| 9 | Product image: can you zoom | row 17 · `reckvvOz1p1ZbqVVZ` | Measured | 🟡 | Built · fake-page tested · store test pending |
+| 10 | Product card: second image on hover (desktop) | row 53 · `recZUvxgGB6npoWxc` | Measured | 🟡 | Built · fake-page tested · store test pending |
+| 11 | Switch tab: tab title changes (desktop) | row 41 · `rec4FB41t10SPslqM` | Measured | 🟢 | Rule already existed (`probes.tabTitle`): check only |
 | 12 | 404 and "no results": a next step | row 6 · `rec2NXZ5QTVyDYSua` (+ rows 42 `recEwhpkC7Fpe6drp`, 49 `rec9lknItJPbEZ4Hf`) | Measured / AI + measured | 🔴 | Not started |
 | 13 | Press Tab: focus visible (desktop) | row 64 · `recvYVNn9bWckSevA` | Measured | 🟡 | Not started |
 | 14 | Cookie banner: size, accept/reject in one click | row 7 · `recqdZbBbXoGLLZYV` | AI + measured | 🟡 | Rule exists: check + add screen share |
@@ -109,13 +109,13 @@ ID is the stable key). Difficulty: 🟢 easy · 🟡 medium · 🔴 hard.
 |---|---|---|---|---|---|
 | 16 | Product page: own title + meta description | row 72 · `rec9A2ytNFmDVzM40` | Measured | 🟢 | **Built, tested** (7.5) |
 | 17 | Structured data: shipping and returns | row 70 · `recJz9Awcl2ziJYy2` | Measured | 🟢 | **Built, tested** (7.4) |
-| 18 | Share image + title (Open Graph) | row 71 · `reccq6hbLRpKmxRqN` | Measured | 🟢 | Next |
+| 18 | Share image + title (Open Graph) | row 71 · `reccq6hbLRpKmxRqN` | Measured | 🟢 | Built · fake-page tested · store test pending |
 | 19 | Text contrast 4.5:1 | row 62 · `recLak6GbIWdNz9I6` | Measured | 🔴 | Not started |
 | 20 | Pure black #000000 | row 40 · `recSs12TogM60Mf6w` | Measured | 🟢 | Rule exists: check only |
-| 21 | No video with sound on load | row 65 · `recU8E5qJOz0455dt` | Measured | 🟢 | Not started |
-| 22 | Icon buttons have screen-reader labels | row 63 · `reco4YnNSMmq5oBep` | Measured | 🟢 | Not started |
-| 23 | Login with an email code | row 47 · `recnN4ORFMdnLu75U` | Measured | 🟡 | Not started |
-| 24 | "Track order" link in header, footer or help | row 46 · `recwUrPT3ImIW25Bj` | AI + measured | 🟢 | Not started |
+| 21 | No video with sound on load | row 65 · `recU8E5qJOz0455dt` | Measured | 🟢 | Built · fake-page tested · store test pending |
+| 22 | Icon buttons have screen-reader labels | row 63 · `reco4YnNSMmq5oBep` | Measured | 🟢 | Built · fake-page tested · store test pending |
+| 23 | Login with an email code | row 47 · `recnN4ORFMdnLu75U` | Measured | 🟡 | Built · fake-page tested · store test pending |
+| 24 | "Track order" link in header, footer or help | row 46 · `recwUrPT3ImIW25Bj` | AI + measured | 🟢 | Built (clear link → pass, else AI) · store test pending |
 | 25 | Newest review under 3 months old | row 67 · `rec8XAYwontruAjn9` | AI + measured | 🟡 | Not started |
 | 26 | Ingredient / nutrition list readable | row 57 · `recOEOW9SVt4lVp8t` | AI + measured | 🔴 | Not started |
 
@@ -183,6 +183,27 @@ ID is the stable key). Difficulty: 🟢 easy · 🟡 medium · 🔴 hard.
 | 26 | Ingredient/nutrition text in tabs or images; image natural size | AI + measured |
 
 Each row gets its own subsection (like 7.3–7.5) when it is built.
+
+### 7.6a Batch 2 as built (Dec 15)
+
+Where each fact is collected (`lib/scanV2/capture.ts`) and when:
+
+| # | Fact | Function | Runs on | Extra time |
+|---|---|---|---|---|
+| 18 | `seoTags.og` (+ `home.ogImage`, `other.ogImage`) | `readSeoTags` (extended) | product pages, all scans | 0 (same background fetches as #16) |
+| 22 | `pageChecks.icons` desktop + phone | `readPageChecks` | every page, all scans | < 1 s |
+| 21 | `pageChecks.videos` desktop + phone | `readPageChecks` | every page, all scans | 0 |
+| 24 | `pageChecks.trackOrder` | `readPageChecks` | every page, all scans | 0 |
+| 23 | `login` | `measureLogin` (server fetch of `/account/login`, no tab) | full reports + lab | 0 (parallel) |
+| 9 | `zoom` | `measureZoom` (private window, after the add-to-cart window) | product pages, full reports + lab | ≤ 25 s, parallel with the phone visit |
+| 10 | `cardHover` | `measureCardHover` | collection pages, full reports + lab | ≤ 15 s |
+
+Notes:
+- #11 already had a rule (`probes.tabTitle`): a duplicate was not added.
+- A cart icon whose only text is a number ("0") counts as unlabelled: a name needs letters.
+- Bot or rate-limit pages fetched in the background (homepage, other product) are ignored, never compared.
+- Fake-page test (`/good`, `/bad`, `/novideo`, `/collection`, `/collection-static`): every pass, fail and not-relevant path gives the expected answer.
+- Store test blocked on Dec 15: Shopify rate-limited the test Mac (HTTP 429) after a day of test runs. The test script now waits 20 s between stores and skips bot pages.
 
 ### 7.7 Testing each checkpoint
 

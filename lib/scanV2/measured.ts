@@ -281,6 +281,105 @@ export const MEASURED: Record<string, Measure> = {
     return null
   },
 
+  // When a product link is shared, does the preview show the product image, name and price? (Open Graph tags)
+  // Airtable: product share image + a title naming it → pass; no share image, or the logo / homepage image → fail.
+  reccq6hbLRpKmxRqN: (_ev, f) => {
+    const s = f.seoTags as { productName: string; og?: { image: string | null; title: string | null }; home?: { ogImage?: string | null } | null; other?: { ogImage?: string | null } | null } | undefined
+    if (!s?.og) return null
+    const norm = (t: string | null | undefined) => (t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim()
+    const file = (u: string | null | undefined) => (u || '').split('?')[0].replace(/^https?:/, '').replace(/_\d+x\d*(?=\.)|_\d*x\d+(?=\.)/, '')
+    if (!s.og.image) return { answer: 'fail', evidence: 'The product page sets no share image (og:image), so a shared link shows no picture of the product, or a random one.' }
+    const img = file(s.og.image)
+    if (/logo/i.test(img.split('/').pop() || '')) return { answer: 'fail', evidence: 'The share image (og:image) is the store logo, not a picture of the product.' }
+    if (s.home?.ogImage && img === file(s.home.ogImage)) return { answer: 'fail', evidence: 'The product page shares the same image as the homepage, so a shared link does not show this product.' }
+    if (s.other?.ogImage && img === file(s.other.ogImage)) return { answer: 'fail', evidence: 'Every product shares the same image (og:image), so a shared link does not show this product.' }
+    const words = norm(s.productName).split(' ').filter((w) => w.length > 2)
+    const title = norm(s.og.title)
+    const named = words.length > 0 && words.filter((w) => title.includes(w)).length / words.length >= 0.6
+    if (named) return { answer: 'pass', evidence: `A shared link shows the product's own picture and its name ("${(s.og.title || '').slice(0, 70)}").` }
+    if (!s.og.title) return null
+    return null
+  },
+
+  // Do icon-only buttons (search, cart, menu, close) have a label for screen readers? (header and open
+  // dialogs, desktop and phone). Airtable: all named → pass; search, cart, menu or close unnamed → fail.
+  reco4YnNSMmq5oBep: (ev, f) => {
+    type Icon = { kind: string; named: boolean; name: string; where: string }
+    const d: Icon[] | undefined = f.pageChecks?.icons
+    const m: Icon[] | undefined = (ev.mobileFacts as F)?.pageChecks?.icons
+    if (!d && !m) return null
+    const all = [...(d || []), ...(m || [])]
+    if (!all.length) return null
+    const MAIN = ['search', 'cart', 'menu', 'close']
+    const missing = Array.from(new Set(all.filter((i) => !i.named && MAIN.includes(i.kind)).map((i) => i.kind)))
+    if (missing.length) return { answer: 'fail', evidence: `The ${missing.join(', ')} icon${missing.length > 1 ? 's have' : ' has'} no label for screen readers, so a blind shopper hears only "button" or "link".` }
+    if (all.every((i) => i.named)) {
+      const named = Array.from(new Set(all.filter((i) => MAIN.includes(i.kind)).map((i) => `${i.kind} ("${i.name}")`))).slice(0, 4)
+      return { answer: 'pass', evidence: `The header's icon buttons have labels for screen readers${named.length ? `: ${named.join(', ')}` : ''}.` }
+    }
+    return null
+  },
+
+  // Do videos stay silent until the shopper turns sound on? Airtable: no video → not relevant; a video
+  // playing with sound on load → fail; autoplaying videos muted → pass.
+  recU8E5qJOz0455dt: (ev, f) => {
+    const d = f.pageChecks?.videos as { total: number; playingWithSound: number; playingMuted: number } | undefined
+    const m = (ev.mobileFacts as F)?.pageChecks?.videos as typeof d
+    if (!d && !m) return null
+    const loud = (d?.playingWithSound || 0) + (m?.playingWithSound || 0)
+    const total = Math.max(d?.total || 0, m?.total || 0)
+    if (loud) return { answer: 'fail', evidence: 'A video starts playing with sound as soon as the page opens.' }
+    if (!total) return { answer: 'na', evidence: 'The page has no video.' }
+    const muted = (d?.playingMuted || 0) + (m?.playingMuted || 0)
+    return { answer: 'pass', evidence: muted ? 'The videos that play on their own are muted: sound starts only when the shopper turns it on.' : 'No video plays on its own when the page opens.' }
+  },
+
+  // Is there a "Track my order" link in the header, footer or help menu that works without an account?
+  // AI + measured: a clear link decides here; anything else goes to the model with the fact.
+  recwUrPT3ImIW25Bj: (_ev, f) => {
+    const t = f.pageChecks?.trackOrder as { lang: string; links: { text: string; where: string; account: boolean }[] } | undefined
+    if (!t) return null
+    const open = t.links.filter((l) => !l.account)
+    if (open.length) return { answer: 'pass', evidence: `The ${open[0].where} has an order tracking link ("${open[0].text || 'Track order'}") that works without logging in.` }
+    return null
+  },
+
+  // Can customers log in with a one-time email code instead of a password? (the store's login address)
+  recnN4ORFMdnLu75U: (_ev, f) => {
+    const l = f.login as { kind: string; detail: string } | null | undefined
+    if (!l) return null
+    if (l.kind === 'code') return { answer: 'pass', evidence: 'Customers log in with their email and a one-time code (Shopify customer accounts), no password to remember.' }
+    if (l.kind === 'password+shop') return { answer: 'pass', evidence: 'The login asks for a password, but also offers "Sign in with Shop", which sends a one-time code.' }
+    if (l.kind === 'password') return { answer: 'fail', evidence: 'The login only works with a password: shoppers who forgot it have to reset it before they can see their orders.' }
+    if (l.kind === 'none') return { answer: 'na', evidence: 'The store has no customer accounts.' }
+    return null
+  },
+
+  // Can the shopper zoom into product images to see fine details? (desktop: hover, click, zoom button)
+  reckvvOz1p1ZbqVVZ: (_ev, f) => {
+    const z = f.zoom as { zoom: string; shownPx?: number; filePx?: number; detail: string } | null | undefined
+    if (!z) return null
+    if (z.zoom === 'hover' || z.zoom === 'lightbox') {
+      // blurry: the image file is much smaller than the zoomed view shows it
+      if (z.filePx && z.shownPx && z.filePx < z.shownPx * 0.75) return { answer: 'fail', evidence: `The zoomed image is blurry: the file is ${z.filePx}px wide but shown ${z.shownPx}px wide.` }
+      return { answer: 'pass', evidence: z.zoom === 'hover' ? 'The product image zooms in when the mouse moves over it.' : 'Clicking the product image opens a larger view to see the details.' }
+    }
+    if (z.zoom === 'none') return { answer: 'fail', evidence: 'Hovering or clicking the main product image does not open a larger view, so shoppers cannot look at the details.' }
+    return null
+  },
+
+  // On desktop, does a product card show a second image on hover? (collection pages: the first cards hovered)
+  recZUvxgGB6npoWxc: (_ev, f) => {
+    const c = f.cardHover as { cards: { handle: string; images: number | null; changed: boolean }[] } | null | undefined
+    if (!c?.cards?.length) return null
+    const changed = c.cards.filter((x) => x.changed).length
+    const multi = c.cards.filter((x) => (x.images ?? 0) >= 2)
+    if (changed >= Math.max(1, Math.ceil(c.cards.length / 2))) return { answer: 'pass', evidence: `Hovering a product card shows another image of the product (${changed} of the ${c.cards.length} cards we hovered).` }
+    if (c.cards.every((x) => x.images === 1)) return { answer: 'na', evidence: 'The products we hovered have a single image each.' }
+    if (changed === 0 && multi.length >= 2) return { answer: 'fail', evidence: `Hovering a product card changes nothing, although these products have more images (${multi.length} of the ${c.cards.length} cards we hovered).` }
+    return null
+  },
+
   // Does the page give Google its shipping and returns details (structured data)? (JSON-LD or microdata,
   // on the product's offer or on the store). Airtable: pass with both, fail with neither, not relevant
   // without product data; only one of the two is left open ("could not check") until that case is decided.
