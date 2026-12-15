@@ -32,6 +32,38 @@ Specs: `docs/superpowers/specs/2026-12-14-label-*.md`.
 - **Queue:** Measured checkpoints first; the median time per label this week vs before.
 - **Undo:** revert the branch; the new storage folders (`calib/`, `timing/`) are harmless.
 
+## 14 Dec 2026: cart and checkout screenshots on every store (branch `feat/cart-checkout-updates`, not merged)
+
+ClickUp subtask 4. Specs: `docs/superpowers/specs/2026-12-14-cart-checkout-*.md`. Not yet measured on real
+stores: the audit (≥18/20 stores) runs once the Vercel preview has working env variables.
+
+### A reason for every missing cart or checkout picture
+- **Why:** "couldn't check" on ~49 cart and checkout checkpoints, with no way to tell why; customers saw our raw
+  capture notes ("remote browser: no checkout form found (/password)…").
+- **What:** one reason per area and device (`lib/scanV2/captureGaps.ts`). Customers read a plain sentence; the
+  team alert lists "Checkout not captured on desktop: blocked (…)"; the lab header shows `checkout: <reason>`;
+  every scan's `diag` carries the counts and reasons.
+- **Undo:** revert the commits; no data or env change.
+
+### Never an order, never payment details
+- **Why:** the capture followed the rule by convention only.
+- **What:** `lib/scanV2/checkoutSafety.ts`. Checkout may only type into `countryCode`, `zone`, `address1`,
+  `postalCode`, `city`. Order-submit and card-vault requests are aborted and logged
+  (`[capture] BLOCKED order/payment request`). On Browserbase pages Chrome pauses only those URLs.
+
+### Fewer stores without a cart or checkout
+- Sold out → another available product fills the cart (cart and checkout steps only). Owner decision.
+- Minimum-quantity apps: one retry at the quantity they ask for (2 to 10).
+- Age gates: the "yes" button is clicked (product page only). Owner decision.
+- Required engraving / gift-message fields: `Test` (never email, phone, name or card fields). Owner decision.
+- Checkout: cookie banners hidden (EU Browserbase IPs), never clicked.
+- Browserbase: 20 s to open and to connect a session, one retry; desktop checkout kept when mobile is late.
+- **Undo:** each is its own commit on the branch.
+
+### Capture-only audit
+- `POST /scan/api/lab/capture?key=LAB_KEY` runs the paid report's capture with no AI judging (no OpenRouter
+  cost); `scripts/eval/cart.py` runs it on the 20 stores in `scripts/eval/cart-stores.json`.
+
 ## 8 Dec 2026: launch on LinkedIn
 
 ### Paid report hidden from the public

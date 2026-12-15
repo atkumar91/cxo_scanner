@@ -106,6 +106,17 @@ sequenceDiagram
   the score, shown dashed. If the second judge is slow or fails, the page ships without it.
 - Stuck pages: the 5-minute cron re-runs them (`sweepStuckReports`).
 - Test reports without paying: `POST /api/report/test {url, email}` (test emails only).
+- Cart and checkout (product page, `lib/scanV2/capture.ts`): add to cart through Shopify's `/cart/add.js`
+  (sold out → another available product; a minimum-quantity refusal → one retry at that quantity), then the
+  cart drawer or `/cart`, then checkout's first step in Browserbase (20 s caps to open and connect, one retry,
+  100 s in all; desktop is kept when mobile runs out of time). Age gates get their "yes" clicked; required
+  engraving fields get `Test`; checkout itself is never clicked, only cookie banners are hidden there.
+- Never an order: only five address fields may be typed in checkout, and order or card requests are aborted
+  (`lib/scanV2/checkoutSafety.ts`).
+- A missing cart or checkout picture gets one reason (`password`, `blocked`, `sold_out`, `timeout`…,
+  `lib/scanV2/captureGaps.ts`): customers read a plain sentence, the team alert and the lab show the reason.
+- Capture-only audit of 20 stores, no AI judging: `POST /api/lab/capture?key=LAB_KEY` via
+  `scripts/eval/cart.py` (see `docs/checkpoints-and-testing.md`).
 
 ## 4. Emails (all through Resend, `lib/email`)
 

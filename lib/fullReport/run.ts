@@ -19,6 +19,7 @@ import { sendEmail } from '@/lib/email/send'
 import { ALERT_TO, failAndAlert } from '@/lib/scanJobs/alert'
 import { isTestAlert } from '@/lib/scanJobs/alertCore'
 import { firstLinkedProduct, pickReportPages, type ReportPageKey } from './pages'
+import type { CaptureGap } from '@/lib/scanV2/captureGaps'
 
 const api = (p: string) => `${selfOrigin()}/scan/api${p}`
 const AREA_ORDER: ReportPageKey[] = ['homepage', 'category', 'product']
@@ -34,6 +35,8 @@ export type ReportPageSnapshot = ScanSnapshot & {
   previewFiles?: { desktop?: string | null; mobile?: string | null }
   /** pins on the cart and checkout screenshots: box in fractions of that image */
   flowPins?: { file: string; findingId: string; box: { x: number; y: number; w: number; h: number } }[]
+  /** cart and checkout pictures the scan could not take, with the reason (product page only) */
+  captureGaps?: CaptureGap[]
 }
 export type ReportSnapshot = ScanSnapshot & { kind: 'report'; pages: { key: ReportPageKey; id: string; status: string }[] }
 
@@ -85,11 +88,12 @@ export async function runPage(job: ScanJob): Promise<void> {
     const previewP = previews(job.url)
     let results: unknown[] = []
     let images: ReportImage[] = []
+    let gaps: CaptureGap[] = []
     let lastErr = ''
     for (let attempt = 1; attempt <= 2 && !results.length; attempt++) {
       const res = await fetch(api('/scan'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: job.url, rules, captureScreenshot: true, scanId: job.scan_id, reportJob: job.id }) })
-      const data = (await res.json().catch(() => ({}))) as { results?: unknown[]; error?: string; reportImages?: ReportImage[] }
-      if (res.ok && Array.isArray(data.results)) { results = data.results; images = data.reportImages || []; break }
+      const data = (await res.json().catch(() => ({}))) as { results?: unknown[]; error?: string; reportImages?: ReportImage[]; diag?: { captureGaps?: CaptureGap[] } }
+      if (res.ok && Array.isArray(data.results)) { results = data.results; images = data.reportImages || []; gaps = data.diag?.captureGaps || []; break }
       lastErr = data.error || `scan ${res.status}`
       // the best seller redirects or is gone (sold out, another market): once, another product of the store
       if (res.status === 422 && job.answers?.page === 'product' && attempt === 1 && !job.scan_id.includes('~')) {
@@ -121,6 +125,7 @@ export async function runPage(job: ScanJob): Promise<void> {
       page: (job.answers?.page || 'product') as ReportPageKey, how: job.answers?.how, results, scanUrl: job.url,
       revenue: job.answers?.revenue, aov: job.answers?.aov, cr: job.answers?.cr, locale: job.locale,
       images, previewFiles: { desktop: pd, mobile: pm },
+      ...(job.answers?.page === 'product' && gaps.length ? { captureGaps: gaps } : {}),
     }
     // next step in its own invocation: pin the findings on the page (desktop and mobile)
     await saveSnapshot(job.id, snap)
@@ -266,7 +271,12 @@ async function reportProblems(pages: ScanJob[]): Promise<string[]> {
     else if (v.unknown / v.all >= 0.25) out.push(`${a}: ${v.unknown} of ${v.all} checkpoints "couldn't check".`)
   }
   const product = pages.find((j) => j.answers?.page === 'product')
-  if (product?.status === 'done' && !((product.snapshot as ReportPageSnapshot | null)?.images || []).some((i) => i.role === 'checkout')) out.push('No checkout screenshot was saved.')
+  if (product?.status === 'done') {
+    const snap = product.snapshot as ReportPageSnapshot | null
+    for (const g of snap?.captureGaps || []) out.push(`${g.area === 'cart' ? 'Cart' : 'Checkout'} not captured on ${g.device}: ${g.code}${g.note ? ` (${g.note.slice(0, 140)})` : ''}`)
+    // a report from before captureGaps (or a scan that sent none): the old check still says it
+    if (!snap?.captureGaps && !(snap?.images || []).some((i) => i.role === 'checkout')) out.push('No checkout screenshot was saved.')
+  }
   return out
 }
 

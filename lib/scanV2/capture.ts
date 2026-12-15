@@ -11,6 +11,48 @@ import os from 'os'
 import path from 'path'
 import { launchPuppeteerBrowser, type LaunchedBrowser } from '@/lib/puppeteer/launchPuppeteer'
 import { detectPageTypeFromUrl, type UrlPageType } from '@/lib/conversionCheckpoints/pageType'
+import { GUARD_URL_PATTERNS, isOrderOrPaymentRequest, isSafeCheckoutField, isSafeProductField, minQuantity, pickAgeYes } from './checkoutSafety'
+import { addNote } from './captureGaps'
+import { retryOnce, settleBy } from './deadline'
+
+/** Pages whose request listener already aborts order and payment requests (one listener per page:
+ *  with interception on, a second listener answering the same request throws). */
+const GUARDED = new WeakSet<Page>()
+type GuardedRequest = { url: () => string; method: () => string; postData: () => string | undefined; abort: () => Promise<void> }
+/** Say so loudly; host and path only (the body can hold an address). */
+function logBlocked(url: string) {
+  let where = url
+  try { const u = new URL(url); where = `${u.host}${u.pathname}` } catch {}
+  console.error(`[capture] BLOCKED order/payment request ${where}`)
+}
+/** Never place an order, never send card data: abort it (pages with our own interception, see prepare). */
+function blockOrder(req: GuardedRequest): boolean {
+  if (!isOrderOrPaymentRequest({ url: req.url(), method: req.method(), postData: req.postData() })) return false
+  logBlocked(req.url())
+  void req.abort().catch(() => {})
+  return true
+}
+/**
+ * Pages that never ran prepare() (Browserbase checkout, SCANV2_NOBLOCK): Chrome pauses only the requests in
+ * GUARD_URL_PATTERNS for the same check; every other request runs untouched, so a busy server can't slow
+ * the remote checkout down (whole-page interception would make each request wait for us).
+ */
+async function guardOrders(page: Page) {
+  if (GUARDED.has(page)) return
+  GUARDED.add(page)
+  const cdp = await page.createCDPSession().catch(() => null)
+  if (!cdp) return
+  type Paused = { requestId: string; request: { url: string; method: string; postData?: string; postDataEntries?: { bytes?: string }[] } }
+  cdp.on('Fetch.requestPaused', (e: Paused) => {
+    const r = e.request
+    const postData = r.postData ?? (r.postDataEntries || []).map((x) => Buffer.from(x.bytes || '', 'base64').toString('utf8')).join('')
+    if (isOrderOrPaymentRequest({ url: r.url, method: r.method, postData })) {
+      logBlocked(r.url)
+      void cdp.send('Fetch.failRequest', { requestId: e.requestId, errorReason: 'BlockedByClient' }).catch(() => {})
+    } else void cdp.send('Fetch.continueRequest', { requestId: e.requestId }).catch(() => {})
+  })
+  await cdp.send('Fetch.enable', { patterns: GUARD_URL_PATTERNS.map((urlPattern) => ({ urlPattern, requestStage: 'Request' as const })) }).catch(() => {})
+}
 
 export type Tile = { label: string; dataUrl: string }
 export type Evidence = {
@@ -596,19 +638,8 @@ async function pageSpeed(url: string) {
 }
 
 /** Accept cookie banners (multilingual), close popups, unroll inner scroll wrappers. */
-export async function cleanPage(page: Page, opts: { unroll?: boolean } = {}) {
-  const unroll = opts.unroll !== false
-  await page
-    .evaluate(() => {
-      const accept = /^(accept( all)?( cookies)?|allow( all)?|agree|i agree|ok|got it|alles accepteren|accepteren|akkoord|accepter( tout)?|tout accepter|j'accepte|aceptar( todo)?|alle akzeptieren|akzeptieren|accetta( tutti)?)$/i
-      for (const b of Array.from(document.querySelectorAll('button, a[role="button"], [id*="accept" i]'))) {
-        const t = ((b as HTMLElement).innerText || '').trim()
-        if (t && t.length < 40 && accept.test(t)) {
-          try { (b as HTMLElement).click() } catch {}
-        }
-      }
-    })
-    .catch(() => {})
+/** Cookie banners only: hidden, never clicked. Used by cleanPage, and alone in checkout (no clicks there). */
+async function hideCookieBanners(page: Page) {
   // consent bars with no recognised app or button (drsquatch.com: 'Our website uses tracking technologies'):
   // a fixed box about cookies or privacy, never the page itself
   await page
@@ -624,15 +655,31 @@ export async function cleanPage(page: Page, opts: { unroll?: boolean } = {}) {
       }
     })
     .catch(() => {})
+  await page
+    .addStyleTag({ content: '#onetrust-consent-sdk,#didomi-host,#usercentrics-root,#CybotCookiebotDialog,[id*="cookie-banner" i],[class*="cookie-banner" i],[class*="shopify-pc__banner" i],[data-cxo-consent]{display:none!important}' })
+    .catch(() => {})
+}
+
+export async function cleanPage(page: Page, opts: { unroll?: boolean } = {}) {
+  const unroll = opts.unroll !== false
+  await page
+    .evaluate(() => {
+      const accept = /^(accept( all)?( cookies)?|allow( all)?|agree|i agree|ok|got it|alles accepteren|accepteren|akkoord|accepter( tout)?|tout accepter|j'accepte|aceptar( todo)?|alle akzeptieren|akzeptieren|accetta( tutti)?)$/i
+      for (const b of Array.from(document.querySelectorAll('button, a[role="button"], [id*="accept" i]'))) {
+        const t = ((b as HTMLElement).innerText || '').trim()
+        if (t && t.length < 40 && accept.test(t)) {
+          try { (b as HTMLElement).click() } catch {}
+        }
+      }
+    })
+    .catch(() => {})
+  await hideCookieBanners(page)
   await page.keyboard.press('Escape').catch(() => {})
   // two tags: pop-ups (lifted before opening a cart drawer or a mobile menu, which are modal panels
   // too) and cookie banners (always hidden)
   await page
     .addStyleTag({ content: 'body [aria-modal="true"],body dialog[open],body div[class*="klaviyo" i],body div[id*="klaviyo" i],body [class*="popup-overlay" i],body [class*="modal-backdrop" i]{display:none!important}' })
     .then((h) => h.evaluate((el) => el.setAttribute('id', 'cxo-clean')))
-    .catch(() => {})
-  await page
-    .addStyleTag({ content: '#onetrust-consent-sdk,#didomi-host,#usercentrics-root,#CybotCookiebotDialog,[id*="cookie-banner" i],[class*="cookie-banner" i],[class*="shopify-pc__banner" i],[data-cxo-consent]{display:none!important}' })
     .catch(() => {})
   await page
     .evaluate((doUnroll: boolean) => {
@@ -1380,6 +1427,7 @@ async function liftPopupHiding(page: Page) {
  * (pointer-events: none, hidden) are never touched.
  */
 async function clearOverlays(page: Page) {
+  await confirmAge(page)
   await page
     .evaluate(() => {
       const vw = window.innerWidth
@@ -1402,6 +1450,35 @@ async function clearOverlays(page: Page) {
       }
     })
     .catch(() => {})
+}
+
+/**
+ * An age gate (alcohol, CBD, vape): click its "yes" once, so the store sets its cookie and lets the add to
+ * cart through. Gates cleanPage already hid still count: a DOM click needs no visible element. Never types a
+ * date of birth. Product pages only (owner decision 2026-12-14); checkoutStep never calls this.
+ */
+async function confirmAge(page: Page) {
+  const dialogs = await page
+    .evaluate(() =>
+      Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"], dialog, [aria-modal="true"], [data-cxo-hidden], [class*="age-gate" i], [class*="agegate" i], [class*="age-verif" i], [id*="age-gate" i], [id*="agegate" i], [id*="age-verif" i]'))
+        .slice(0, 20)
+        .map((d) => ({ text: (d.innerText || d.textContent || '').replace(/\s+/g, ' ').slice(0, 400), buttons: Array.from(d.querySelectorAll<HTMLElement>('button, a, [role="button"], input[type="submit"]')).slice(0, 12).map((b) => (b.innerText || (b as HTMLInputElement).value || '').trim().slice(0, 60)) })),
+    )
+    .catch(() => [] as { text: string; buttons: string[] }[])
+  for (let i = 0; i < dialogs.length; i++) {
+    const k = pickAgeYes(dialogs[i].text, dialogs[i].buttons)
+    if (k < 0) continue
+    await page
+      .evaluate((di: number, bi: number) => {
+        const d = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"], dialog, [aria-modal="true"], [data-cxo-hidden], [class*="age-gate" i], [class*="agegate" i], [class*="age-verif" i], [id*="age-gate" i], [id*="agegate" i], [id*="age-verif" i]'))[di]
+        const b = d && Array.from(d.querySelectorAll<HTMLElement>('button, a, [role="button"], input[type="submit"]'))[bi]
+        b?.click()
+      }, i, k)
+      .catch(() => {})
+    await new Promise((r) => setTimeout(r, 800))
+    if (process.env.SCANV2_DEBUG) console.log('[age gate] confirmed:', dialogs[i].buttons[k])
+    return
+  }
 }
 
 /**
@@ -1948,8 +2025,10 @@ export async function prepare(page: Page) {
     .catch(() => {})
   if (process.env.SCANV2_NOBLOCK) return
   await page.setRequestInterception(true).catch(() => {})
+  GUARDED.add(page)
   page.on('request', (req) => {
     try {
+      if (blockOrder(req)) return
       const type = req.resourceType()
       let host = ''
       try {
@@ -2223,6 +2302,25 @@ export async function open(page: Page, url: string) {
 }
 
 /**
+ * Required personalisation in the product's add-to-cart form (engraving, gift message): "Test" in each empty
+ * required text field that isSafeProductField allows (never email, phone, a name or a card). Product page
+ * only (owner decision 2026-12-14); checkout never gets here.
+ */
+async function fillPersonalisation(page: Page) {
+  const fields = await page.$$('form[action*="/cart/add"] input[required], form[action*="/cart/add"] textarea[required]').catch(() => [])
+  for (const f of fields) {
+    const d = await f
+      .evaluate((e) => {
+        const r = e.getBoundingClientRect()
+        return { name: e.getAttribute('name'), type: e.getAttribute('type'), autocomplete: e.getAttribute('autocomplete'), tag: e.tagName.toLowerCase(), empty: !(e as HTMLInputElement).value, visible: r.width > 0 && r.height > 0 }
+      })
+      .catch(() => null)
+    if (!d || !d.empty || !d.visible || !isSafeProductField(d)) continue
+    await f.type('Test', { delay: 15 }).catch(() => {})
+  }
+}
+
+/**
  * Like a shopper: pick an option if one is required, then click the real "Add to cart" button.
  * For storefronts without Shopify's /cart.js (headless): success shows as a cart drawer or a cart count.
  * The store's own add-to-cart request usually names the variant (gid://shopify/ProductVariant/…):
@@ -2277,6 +2375,7 @@ async function clickAddToCart(page: Page): Promise<{ ok: boolean; note: string; 
       s0 = await state()
       if (!s0.found || s0.disabled) return { ok: false, note: 'add-to-cart button stays disabled (option needed)' }
     }
+    await fillPersonalisation(page)
     await page.mouse.click(s0.x!, s0.y!)
     await new Promise((r) => setTimeout(r, 2500))
     await page.waitForNetworkIdle({ idleTime: 600, timeout: 6000 }).catch(() => {})
@@ -2304,28 +2403,54 @@ async function clickAddToCart(page: Page): Promise<{ ok: boolean; note: string; 
 
 /** One item into the Shopify cart, then the header again: does the cart icon show the count? */
 async function cartTest(page: Page): Promise<{ note: string; tile?: Tile }> {
-  const note = await page
-    .evaluate(async () => {
-      try {
-        // the variant: from the product JSON, or from the theme's own add-to-cart form when that JSON is
-        // blocked (bot protection sometimes refuses /products/x.js after a few page loads)
-        let id: string | number | null = null
-        const r = await fetch(location.pathname.replace(/\/$/, '') + '.js').catch(() => null)
-        if (r && r.ok) {
-          const prod = await r.json()
-          const v = prod.variants.find((x: any) => x.available) || prod.variants[0]
-          id = v?.id ?? null
+  // the variant: from the product JSON, or from the theme's own add-to-cart form when that JSON is blocked
+  // (bot protection sometimes refuses /products/x.js after a few page loads). A sold-out product: another
+  // product of the store fills the cart, for the cart and checkout steps only (owner decision 2026-12-14).
+  type Added = { ok: boolean; status?: number; description?: string; count?: number; fallback?: boolean; allSoldOut?: boolean; id?: number; none?: string }
+  const add = (qty: number, fixed: number | null) =>
+    page
+      .evaluate(async (qty: number, fixed: number | null): Promise<Added> => {
+        try {
+          let id: number | null = fixed
+          let fallback = false
+          if (!id) {
+            const r = await fetch(location.pathname.replace(/\/$/, '') + '.js').catch(() => null)
+            if (r && r.ok) {
+              const prod = await r.json().catch(() => null)
+              const v = (prod?.variants || []).find((x: { available: boolean }) => x.available)
+              if (v) id = v.id
+              else if (prod?.variants?.length) {
+                const list = await fetch('/products.json?limit=10').then((x) => x.json()).catch(() => null)
+                const other = (list?.products || []).flatMap((p: { variants?: { id: number; available: boolean }[] }) => p.variants || []).find((x: { available: boolean }) => x.available)
+                if (!other) return { ok: false, allSoldOut: true }
+                id = other.id
+                fallback = true
+              }
+            }
+            if (!id) id = Number((document.querySelector('form[action*="/cart/add"] [name="id"]') as HTMLInputElement | null)?.value) || null
+            if (!id) return { ok: false, none: `not a Shopify product endpoint (${r ? r.status : 'no answer'}, page: ${document.title.slice(0, 40)})` }
+          }
+          const a = await fetch('/cart/add.js', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: [{ id, quantity: qty }] }) })
+          if (!a.ok) {
+            const j = await a.json().catch(() => null)
+            return { ok: false, status: a.status, description: j?.description || j?.message, id }
+          }
+          const c = await (await fetch('/cart.js')).json()
+          return { ok: true, count: c.item_count, fallback, id }
+        } catch (e) {
+          return { ok: false, none: 'cart test failed' }
         }
-        if (!id) id = (document.querySelector('form[action*="/cart/add"] [name="id"]') as HTMLInputElement | null)?.value || null
-        if (!id) return `not a Shopify product endpoint (${r ? r.status : 'no answer'}, page: ${document.title.slice(0, 40)})`
-        const a = await fetch('/cart/add.js', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: [{ id: Number(id), quantity: 1 }] }) })
-        const c = await (await fetch('/cart.js')).json()
-        return a.ok ? `one item added, cart now holds ${c.item_count}` : `add to cart refused (${a.status})`
-      } catch (e) {
-        return 'cart test failed'
-      }
-    })
-    .catch(() => 'cart test failed')
+      }, qty, fixed)
+      .catch((): Added => ({ ok: false, none: 'cart test failed' }))
+  let added = await add(1, null)
+  let quantity = 1
+  // a minimum-quantity app refused one item: once more with the quantity it asks for (2 to 10)
+  const min = !added.ok && added.id ? minQuantity(added.description) : null
+  if (min) {
+    const again = await add(min, added.id!)
+    if (again.ok) { added = { ...again, fallback: added.fallback }; quantity = min }
+  }
+  const note = added.none ?? addNote({ ...added, quantity })
   if (!note.startsWith('one item')) return { note }
   await page.reload({ waitUntil: 'domcontentloaded', timeout: 20000 }).catch(() => {})
   await new Promise((r) => setTimeout(r, 2500))
@@ -2623,11 +2748,14 @@ async function cartPage(page: Page, device: 'desktop' | 'mobile', width: number,
 }
 
 /**
- * The first step of checkout, with the item already in the cart. We never type anything: no email, no
- * address, so no abandoned checkout is created and no recovery email is sent. Bot checks are reported, never guessed.
+ * The first step of checkout, with the item already in the cart. Never an email, phone or name, so no
+ * abandoned checkout is created and no recovery email is sent: only a public test address, through the
+ * allowlist in checkoutSafety.ts (revealShipping). Order and payment requests are aborted (guardOrders).
+ * Never click a button here. Bot checks are reported, never guessed.
  */
 async function checkoutStep(page: Page, device: 'desktop' | 'mobile', width: number, height: number, max: number, entry?: string, country?: string, fill = true): Promise<{ tiles: Tile[]; note?: string; text?: string; shippingNote?: string }> {
   const origin = entry ? new URL(entry).origin : new URL(page.url()).origin
+  await guardOrders(page)
   // Shopify's checkout refuses obvious automation: look like the browser we are
   await page
     .evaluateOnNewDocument(() => {
@@ -2647,6 +2775,8 @@ async function checkoutStep(page: Page, device: 'desktop' | 'mobile', width: num
     .waitForSelector('input[type="email"], input[autocomplete="email"], input[name*="email" i], input[autocomplete="tel"], input[name="address1"], input[autocomplete="shipping address-line1"]', { timeout: 20000 })
     .catch(() => {})
   await page.waitForNetworkIdle({ idleTime: 800, timeout: 6000 }).catch(() => {})
+  // Browserbase's IPs are often in the EU, where banners cover the express buttons: hidden, never clicked
+  await hideCookieBanners(page)
   await new Promise((r) => setTimeout(r, 800))
   const state = await page
     .evaluate(() => {
@@ -2749,7 +2879,12 @@ function firstVariant(shopPage: Page, productPath: string): Promise<string[]> {
     .evaluate(async (pp: string) => {
       const path = pp.replace(/\/$/, '')
       const p = await fetch(`${path}.js`).then((r) => r.json()).catch(() => null)
-      const v = p && (p.variants || []).find((x: { available: boolean }) => x.available)
+      let v = p && (p.variants || []).find((x: { available: boolean }) => x.available)
+      // sold out: another product of the store, like cartTest (owner decision 2026-12-14)
+      if (!v && p?.variants?.length) {
+        const list = await fetch('/products.json?limit=10').then((r) => r.json()).catch(() => null)
+        v = (list?.products || []).flatMap((q: { variants?: { id: number; available: boolean }[] }) => q.variants || []).find((x: { available: boolean }) => x.available)
+      }
       return v ? [`${v.id}:1`] : []
     }, productPath)
     .catch(() => [])
@@ -2836,7 +2971,11 @@ const TEST_ADDRESS: Record<string, { address1: string; zip: string; city: string
  * and the shipping cost. Returns a note when the methods did not appear.
  */
 async function revealShipping(page: Page, country?: string): Promise<string | undefined> {
-  const sel = await page.$('select[name="countryCode"]')
+  // only allowlisted fields, read from the element itself (checkoutSafety.ts)
+  const allowed = (el: { evaluate: Function } | null) =>
+    el ? (el.evaluate((e: Element) => ({ name: e.getAttribute('name'), type: e.getAttribute('type'), autocomplete: e.getAttribute('autocomplete') })) as Promise<{ name: string | null; type: string | null; autocomplete: string | null }>).then(isSafeCheckoutField).catch(() => false) : Promise.resolve(false)
+  const found = await page.$('select[name="countryCode"]')
+  const sel = (await allowed(found)) ? found : null
   let code = country && TEST_ADDRESS[country] ? country : undefined
   if (sel) {
     const current = await sel.evaluate((e) => (e as HTMLSelectElement).value).catch(() => '')
@@ -2851,16 +2990,16 @@ async function revealShipping(page: Page, country?: string): Promise<string | un
   if (!a) return `no test address for this country (${country || 'unknown'})`
   const type = async (name: string, value: string) => {
     const el = await page.$(`input[name="${name}"]`)
-    if (!el) return false
+    if (!el || !(await allowed(el))) return false
     await el.click({ clickCount: 3 }).catch(() => {})
     await el.type(value, { delay: 15 }).catch(() => {})
     await page.keyboard.press('Escape').catch(() => {}) // close the address suggestions
     return true
   }
-  if (!(await type('address1', a.address1))) return 'address field not found'
+  if (!(await type('address1', a.address1))) return 'address field not found or not allowed'
   await type('postalCode', a.zip)
   await type('city', a.city)
-  if (a.zone) await page.select('select[name="zone"]', a.zone).catch(() => [])
+  if (a.zone && (await allowed(await page.$('select[name="zone"]')))) await page.select('select[name="zone"]', a.zone).catch(() => [])
   await page.mouse.click(5, 5).catch(() => {}) // blur, so Shopify fetches the rates
   // wait for the shipping methods to replace "Enter your shipping address..."
   const shown = await page
@@ -2877,32 +3016,46 @@ async function revealShipping(page: Page, country?: string): Promise<string | un
   return shown ? undefined : 'shipping methods did not appear for the test address'
 }
 
-async function remoteCheckout(origin: string, items: string[], country?: string): Promise<RemoteCheckout> {
+/** `done` is filled as each device finishes, so the caller's time limit keeps desktop when mobile is late. */
+async function remoteCheckout(origin: string, items: string[], country?: string, done: RemoteCheckout = { mobile: [] }): Promise<RemoteCheckout> {
   const key = process.env.BROWSERBASE_API_KEY
   const projectId = process.env.BROWSERBASE_PROJECT_ID
   if (!key || !projectId) return { mobile: [] }
   if (!items.length) return { desktop: { tiles: [], note: 'cart empty, checkout not opened' }, mobile: [] }
+  // a slow session must not eat the whole checkout budget: 20 s to create, 20 s to connect, one retry on a 5xx
   const open = (body: object) =>
-    fetch('https://api.browserbase.com/v1/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-BB-API-Key': key }, body: JSON.stringify(body) }).catch(() => null)
-  // proxies and captcha solving are paid features: on a plan without them (402), take a plain session
-  let res = await open({ projectId, proxies: true, browserSettings: { solveCaptchas: true } })
-  if (res && res.status === 402) res = await open({ projectId })
-  const session = res && res.ok ? ((await res.json()) as { id: string; connectUrl: string }) : null
-  if (!session?.connectUrl) return { desktop: { tiles: [], note: `remote browser unavailable (${res?.status ?? 'no response'})` }, mobile: [] }
-  const browser = await puppeteer.connect({ browserWSEndpoint: session.connectUrl }).catch(() => null)
-  if (!browser) return { desktop: { tiles: [], note: 'remote browser did not connect' }, mobile: [] }
+    fetch('https://api.browserbase.com/v1/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-BB-API-Key': key }, body: JSON.stringify(body), signal: AbortSignal.timeout(20000) }).catch(() => null)
+  const create = async () => {
+    // proxies and captcha solving are paid features: on a plan without them (402), take a plain session
+    let res = await open({ projectId, proxies: true, browserSettings: { solveCaptchas: true } })
+    if (res && res.status === 402) res = await open({ projectId })
+    const session = res && res.ok ? ((await res.json().catch(() => null)) as { id: string; connectUrl: string } | null) : null
+    return { status: res?.status, session }
+  }
+  const made = await retryOnce(create, (r) => !r.session?.connectUrl && (!r.status || r.status >= 500))
+  const session = made.session
+  if (!session?.connectUrl) return { desktop: { tiles: [], note: `remote browser unavailable (${made.status ?? 'no response'})` }, mobile: [] }
+  const connecting = puppeteer.connect({ browserWSEndpoint: session.connectUrl })
+  const browser = await settleBy(connecting, 20000, () => null)
+  if (!browser) {
+    // a connection that lands after the cap would hold a paid session open: close it when it arrives
+    void connecting.then((b) => b.close()).catch(() => {})
+    return { desktop: { tiles: [], note: 'remote browser did not connect' }, mobile: [] }
+  }
   try {
     const desk = (await browser.pages())[0] || (await browser.newPage())
     await desk.setViewport({ width: DESKTOP.width, height: DESKTOP.height, deviceScaleFactor: 1 })
     const entry = `${origin}/cart/${items.join(',')}`
     await setMarket(desk, origin, country)
     const desktop = await checkoutStep(desk, 'desktop', DESKTOP.width, DESKTOP.height, 2, entry, country).catch(() => ({ tiles: [] as Tile[], note: 'checkout capture failed', text: undefined as string | undefined }))
+    done.desktop = desktop
     let mobile: Tile[] = []
     if (desktop.tiles.length) {
       const mob = await browser.newPage()
       await mob.setViewport({ width: MOBILE.width, height: MOBILE.height, isMobile: true, hasTouch: true, deviceScaleFactor: 1 })
       await mob.setUserAgent(MOBILE_UA)
       mobile = (await checkoutStep(mob, 'mobile', MOBILE.width, MOBILE.height, 2, entry, country, false).catch(() => ({ tiles: [] as Tile[] }))).tiles
+      done.mobile = mobile
     }
     return { desktop, mobile }
   } finally {
@@ -3313,13 +3466,14 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
       if (shop && variant) { remoteItems = [`${variant}:1`]; remoteOrigin = `https://${String(shop).toLowerCase()}` }
     }
     const remoteCountry = remoteItems ? await marketCountry(desktop) : undefined
+    // capped at 100 s so the scan fits the function's time limit; what finished by then is kept (desktop without mobile)
+    const remoteDone: RemoteCheckout = { mobile: [] }
     const remoteP: Promise<RemoteCheckout> | null = remoteItems
-      ? Promise.race([
-          remoteItems.length ? remoteCheckout(remoteOrigin, remoteItems, remoteCountry) : Promise.resolve<RemoteCheckout>({ desktop: { tiles: [], note: 'cart empty, checkout not opened' }, mobile: [] }),
-          new Promise<RemoteCheckout>((r) => setTimeout(() => r({ desktop: { tiles: [], note: 'took too long' }, mobile: [] }), 100000)),
-        ])
-          .then((r) => (r.desktop?.note ? { ...r, desktop: { ...r.desktop, note: `remote browser: ${r.desktop.note}` } } : r))
-          .catch(() => ({ desktop: { tiles: [] as Tile[], note: 'remote checkout failed', text: undefined as string | undefined }, mobile: [] as Tile[] }))
+      ? settleBy(
+          remoteItems.length ? remoteCheckout(remoteOrigin, remoteItems, remoteCountry, remoteDone) : Promise.resolve<RemoteCheckout>({ desktop: { tiles: [], note: 'cart empty, checkout not opened' }, mobile: [] }),
+          100000,
+          () => (remoteDone.desktop?.tiles.length ? { desktop: remoteDone.desktop, mobile: [...remoteDone.mobile] } : { desktop: { tiles: [], note: remoteDone.desktop?.note || 'took too long' }, mobile: [] }),
+        ).then((r) => (r.desktop?.note ? { ...r, desktop: { ...r.desktop, note: `remote browser: ${r.desktop.note}` } } : r))
       : null
     let desktopCheckout: { tiles: Tile[]; note?: string; text?: string; shippingNote?: string } | undefined = remoteP
       ? undefined

@@ -8,6 +8,7 @@ import { captureEvidence, PageCheckError, type Evidence, type Tile } from './cap
 import { judge, V2_MODEL, REFEREE_MODEL, type Niche, type Rule, type Verdict } from './judge'
 import { recall, remember } from './memory'
 import { MEASURED } from './measured'
+import { captureGaps, captureSummary, gapSentence } from './captureGaps'
 
 export { PageCheckError }
 
@@ -221,15 +222,18 @@ export async function judgeEvidence(ev: Evidence, rules: Rule[], apiKey: string,
         if (r.device === dev) byId.set(r.id, { answer: 'unknown', evidence: `The ${dev === 'Mobile only' ? 'mobile' : 'desktop'} version of the page could not be captured, so we could not check this.` })
   // no picture of a filled cart: cart checkpoints cannot be judged (the model otherwise borrows the product page)
   const filledCart = !!(ev.cartView || ev.cartPage?.length || ev.mobileCartView || ev.mobileCartPage?.length)
+  // why a picture is missing, in words a store owner reads (never our raw capture note)
+  const gaps = captureGaps(ev)
+  const gapCode = (area: 'cart' | 'checkout') => gaps.find((g) => g.area === area && g.device === 'desktop')?.code ?? gaps.find((g) => g.area === area)?.code ?? 'other'
   if (!filledCart)
     for (const r of rules)
       if (/cart/i.test(r.area || '') && r.id !== EMPTY_CART && !settled.has(r.id) && !byId.get(r.id)?.coveredByShopify && byId.get(r.id)?.answer !== 'na')
-        byId.set(r.id, { answer: 'unknown', evidence: 'We could not open the cart with a product in it on this store, so we could not check this.' })
+        byId.set(r.id, { answer: 'unknown', evidence: gapSentence(gapCode('cart'), 'cart') })
   // no picture of checkout: checkout checkpoints cannot be judged (Shopify defaults stay covered)
   if (!ev.checkout?.length)
     for (const r of rules)
       if ((r as { pageTypeIds?: string[] }).pageTypeIds?.includes('recOkHTZH3nxsQNMb') && !settled.has(r.id) && !byId.get(r.id)?.coveredByShopify && byId.get(r.id)?.answer !== 'na')
-        byId.set(r.id, { answer: 'unknown', evidence: `We could not open checkout on this store${ev.checkoutNote ? ` (${ev.checkoutNote})` : ''}, so we could not check this.` })
+        byId.set(r.id, { answer: 'unknown', evidence: gapSentence(gapCode('checkout'), 'checkout') })
   // niche rules are facts in Airtable, not the model's call: they override any answer
   for (const r of rules) {
     const n = nicheVerdict(r, niche)
@@ -276,9 +280,8 @@ export async function runScanV2(url: string, rules: Rule[], apiKey: string, opts
   const diag = {
     facts: Object.keys(ev.facts).length,
     tiles: `${ev.desktopTiles.length}+${ev.mobileTiles.length}`,
-    cart: ev.cartTest,
+    ...captureSummary(ev),
     cartTile: !!ev.cartHeader,
-    cartKind: ev.cartKind,
     emptyCart: !!ev.emptyCart,
     cartImages: [ev.cartView, ...(ev.cartPage || []), ev.mobileCartView, ...(ev.mobileCartPage || [])].filter(Boolean).length,
     shopify: !!ev.isShopify,

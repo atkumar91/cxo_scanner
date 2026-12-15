@@ -15,6 +15,7 @@ import type { Evidence, Tile } from '@/lib/scanV2/capture'
 import type { V2Row } from '@/lib/scanV2'
 import type { ScanRule } from '@/lib/conversionCheckpoints/getCheckpointRules'
 import { labelPath } from '@/lib/lab/labelling'
+import { captureGaps } from '@/lib/scanV2/captureGaps'
 
 /** Which part of the evidence each saved image is, so it can be rebuilt for a re-judge. */
 type ImageRole = 'desktop' | 'mobile' | 'tab' | 'gallery' | 'mobileMenu' | 'cartHeader' | 'emptyCart' | 'cartView' | 'cartPage' | 'mobileCartView' | 'mobileCartPage' | 'checkout' | 'mobileCheckout'
@@ -48,6 +49,8 @@ export type LabScan = {
   createdAt: string
   niche: string
   cartKind?: string
+  /** why desktop checkout was not captured (lib/scanV2/captureGaps), absent when it was */
+  checkoutGap?: string
   shopify: boolean
   checkpoints: LabCheckpoint[]
   answers: { id: string; answer: LabAnswer; reason: string; coveredByShopify?: boolean; rule?: string; seen?: string[]; by?: string; check?: boolean; first?: { answer: string; reason: string }; second?: { answer: string; reason: string } }[]
@@ -156,6 +159,7 @@ export async function saveTestScan(input: { id: string; url: string; email: stri
     createdAt: new Date().toISOString(),
     niche: input.niche,
     cartKind: ev.cartKind,
+    checkoutGap: captureGaps(ev).find((g) => g.area === 'checkout' && g.device === 'desktop')?.code,
     shopify: !!ev.isShopify,
     checkpoints: input.rules.map(toCheckpoint),
     answers: toAnswers(input.results),

@@ -56,6 +56,9 @@
   "functions": {
     "app/api/scan/route.ts": {
       "memory": 3009
+    },
+    "app/api/lab/capture/route.ts": {
+      "memory": 3009
     }
   }
 }
