@@ -2679,7 +2679,9 @@ export async function readContrast(page: Page): Promise<ContrastCheck> {
         if (!g.worst || r < g.worst.ratio) g.worst = { text: text.slice(0, 40), ratio: r, need }
       }
     }
-    const outside = (el: Element) => !el.closest('header, footer, nav, [role="banner"], [role="contentinfo"], [role="dialog"], [aria-hidden="true"], [class*="announcement" i]')
+    // a class match on <body> or <html> (themes add "layout--show-announcement-bar" there) is not the bar itself
+    const byClass = (el: Element, sel: string) => { const a = el.closest(sel); return !!a && a !== document.body && a !== document.documentElement }
+    const outside = (el: Element) => !el.closest('header, footer, nav, [role="banner"], [role="contentinfo"], [role="dialog"], [aria-hidden="true"]') && !byClass(el, '[class*="announcement" i]')
     const struck = (el: Element) => !!el.closest('s, del, strike') || getComputedStyle(el).textDecorationLine.includes('line-through')
     // body text: paragraphs and list items with a sentence in them
     let n = 0
@@ -5037,7 +5039,11 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
           .evaluate(async () => {
             // body text size: median font size of visible paragraphs and list items
             const sizes = Array.from(document.querySelectorAll('p, li, td, dd, span'))
-              .filter((el) => !el.closest('footer, header, nav, [role="contentinfo"], [role="banner"], [class*="footer" i], [class*="announcement" i]'))
+              .filter((el) => {
+                // class matches on <body> or <html> ("template-footer-x", "show-announcement-bar") are not the footer or bar
+                const a = el.closest('[class*="footer" i], [class*="announcement" i]')
+                return !el.closest('footer, header, nav, [role="contentinfo"], [role="banner"]') && !(a && a !== document.body && a !== document.documentElement)
+              })
               .filter((el) => {
                 const r = el.getBoundingClientRect()
                 return r.width > 0 && r.height > 0 && Array.from(el.childNodes).some((n) => n.nodeType === 3 && (n.textContent || '').trim().length > 20)

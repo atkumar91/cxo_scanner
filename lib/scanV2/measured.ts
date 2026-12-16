@@ -419,7 +419,18 @@ export const MEASURED: Record<string, Measure> = {
     const bad = [nf, nr].find((v) => v?.answer === 'fail')
     if (bad) return bad
     if (nf?.answer === 'pass' && nr?.answer === 'pass') return { answer: 'pass', evidence: `${nf.evidence} ${nr.evidence}` }
-    return null
+    // one of the two judged helpful and the other not judgeable (a search app, a fuzzy search that still
+    // lists products, a small catalogue): the one we could judge decides
+    const decided = nf?.answer === 'pass' ? nf : nr?.answer === 'pass' ? nr : null
+    const other = decided === nf ? nr : nf
+    if (decided && (!other || other.answer === 'na' || other.answer === 'unknown'))
+      return { answer: 'pass', evidence: `${decided.evidence} (${decided === nf ? 'The search with no results' : 'The "page not found" page'} could not be judged.)` }
+    // say why, instead of a bare "could not measure"
+    const n = f.deadEnds?.notFound as import('./capture').DeadEndPage | null | undefined
+    const why404 = !n ? 'the "page not found" page was not checked' : n.wall ? 'the "page not found" page was blocked' : n.status !== 404 || !n.main ? 'the "page not found" page shows no readable content' : `the "page not found" page offers only part of a way forward (${[n.search && 'a search box', n.collections >= 2 && 'category links', n.products >= 2 && 'products'].filter(Boolean).join(', ') || `${n.links} link${n.links === 1 ? '' : 's'}`}${n.header ? '' : ', no header'})`
+    const r = f.deadEnds?.noResults as import('./capture').DeadEndPage | null | undefined
+    const whyNr = !r ? 'the search with no results was not checked' : r.wall ? 'the search with no results was blocked' : !r.noResultsText ? 'the search for a nonsense word did not say "no results" (it may still list products)' : r.app ? 'a search app fills the no-results page after it loads' : 'the no-results page offers only part of a way forward'
+    return { answer: 'unknown', evidence: `Not a bare dead end, but we could not judge it: ${why404}, and ${whyNr}.` }
   },
 
   // Is the text readable (contrast 4.5:1, 3:1 for large text)? Body text, prices and the add-to-cart
@@ -427,14 +438,18 @@ export const MEASURED: Record<string, Measure> = {
   // ratio → pass; body text, prices or the main button below → fail.
   recLak6GbIWdNz9I6: (_ev, f) => {
     const c = f.contrast as import('./capture').ContrastCheck | null | undefined
-    if (!c) return null
+    if (!c) return { answer: 'unknown', evidence: 'The text colours could not be read on this page, so we could not check the contrast.' }
     const say = (g: import('./capture').ContrastGroup, what: string) => g.worst ? `${what} ("${g.worst.text}") is ${g.worst.ratio}:1 against its background, under the ${g.worst.need}:1 needed` : ''
     if (c.button.low) return { answer: 'fail', evidence: `${say(c.button, 'The add-to-cart button text')}.` }
     if (c.price.checked && c.price.low / c.price.checked >= 0.5) return { answer: 'fail', evidence: `${say(c.price, 'The price')}.` }
-    if (c.body.checked >= 6 && c.body.low / c.body.checked >= 0.25) return { answer: 'fail', evidence: `${c.body.low} of the ${c.body.checked} blocks of body text we checked are too light to read easily${c.body.worst ? `, for example "${c.body.worst.text}" at ${c.body.worst.ratio}:1 (${c.body.worst.need}:1 needed)` : ''}.` }
-    if (c.body.checked >= 6 && c.body.low / c.body.checked < 0.1 && c.price.low === 0 && c.button.low === 0 && c.price.checked + c.button.checked > 0)
-      return { answer: 'pass', evidence: `Body text, prices and the add-to-cart button all reach the contrast needed to read them (${c.body.checked - c.body.low} of ${c.body.checked} text blocks, ${c.price.checked} price${c.price.checked === 1 ? '' : 's'}${c.button.checked ? ', the button' : ''}).` }
-    return null
+    // one line between pass and fail (20 % of body text too light), so a page we could read always gets an answer
+    if (c.body.checked >= 6 && c.body.low / c.body.checked >= 0.2) return { answer: 'fail', evidence: `${c.body.low} of the ${c.body.checked} blocks of body text we checked are too light to read easily${c.body.worst ? `, for example "${c.body.worst.text}" at ${c.body.worst.ratio}:1 (${c.body.worst.need}:1 needed)` : ''}.` }
+    // homepages and collection pages have no add-to-cart button and often no price: body text alone decides there
+    if (c.body.checked >= 3 && c.body.low / c.body.checked < 0.2) {
+      const parts = [`${c.body.checked - c.body.low} of ${c.body.checked} text blocks`, c.price.checked ? `${c.price.checked - c.price.low} of ${c.price.checked} price${c.price.checked === 1 ? '' : 's'}` : '', c.button.checked ? 'the add-to-cart button' : ''].filter(Boolean)
+      return { answer: 'pass', evidence: `Text is readable: ${parts.join(', ')} reach the contrast needed (4.5:1, 3:1 for large text).${c.body.low || c.price.low ? ` A few light exceptions${c.body.worst ? `, such as "${c.body.worst.text}" at ${c.body.worst.ratio}:1` : ''}.` : ''}` }
+    }
+    return { answer: 'unknown', evidence: c.body.checked ? `Only ${c.body.checked} block${c.body.checked === 1 ? '' : 's'} of plain text on a plain background could be read on this page (text over pictures is skipped), too little to judge.` : 'No text on a plain background could be read on this page (text over pictures is skipped), so we could not check the contrast.' }
   },
 
   // Are recent reviews shown (newest within 3 months)? The dates the review widget prints.
@@ -518,18 +533,23 @@ export const MEASURED: Record<string, Measure> = {
     const small = smallCatalog(f, 20)
     if (small) return small
     const s = f.suggest as import('./capture').SearchSuggest | null | undefined
-    if (!s || s.wall || !s.opened || !s.typed) return null
+    if (!s) return { answer: 'unknown', evidence: 'The search suggestions test did not run on this page, so we could not check it.' }
+    if (s.wall) return { answer: 'unknown', evidence: 'The store blocked our visit, so we could not try its search box.' }
+    if (!s.opened || !s.typed) return { answer: 'unknown', evidence: s.opened ? 'We opened the search but could not type in it, so we could not check the suggestions.' : 'We could not find a search box or search button to open on this page, so we could not check the suggestions.' }
     const typed = `"${s.letters}"`
     if (s.products > 0) {
       if (s.withImage > 0 && s.withPrice > 0 && s.categories > 0)
         return { answer: 'pass', evidence: `Typing ${typed} in the search box shows suggestions right away: ${s.products} product${s.products === 1 ? '' : 's'} with pictures and prices, plus ${s.categories} matching categor${s.categories === 1 ? 'y' : 'ies'}.` }
       if (s.withImage === 0 && s.withPrice === 0)
         return { answer: 'fail', evidence: `Typing ${typed} in the search box only suggests product names, with no pictures or prices.` }
-      return null
+      // visual product suggestions are there; only part of the full pass is missing (categories, or prices on
+      // some): not a fail by the definition (no suggestions or text only), so a pass that names what is missing
+      const missing = [s.categories ? '' : 'no matching categories', s.withPrice ? '' : 'no prices', s.withImage ? '' : 'no pictures'].filter(Boolean)
+      return { answer: 'pass', evidence: `Typing ${typed} in the search box shows suggestions right away: ${s.products} product${s.products === 1 ? '' : 's'}${s.withImage ? ` (${s.withImage} with pictures` : ' ('}${s.withPrice ? `${s.withImage ? ', ' : ''}${s.withPrice} with prices` : ''})${s.categories ? `, plus ${s.categories} matching categor${s.categories === 1 ? 'y' : 'ies'}` : ''}.${missing.length ? ` Missing: ${missing.join(', ')}.` : ''}` }
     }
     if (s.textItems > 0) return { answer: 'fail', evidence: `Typing ${typed} in the search box only shows text suggestions, with no products, pictures or prices.` }
     // a new layer we could not read, or a suggestions component that stayed empty: not proof of a fail
-    if (s.panel || s.component) return null
+    if (s.panel || s.component) return { answer: 'unknown', evidence: `Typing ${typed} opened a suggestions area, but we could not read what it shows (a search app), so we could not check it.` }
     return { answer: 'fail', evidence: `Typing ${typed} in the search box shows no suggestions: shoppers have to press Enter to see any products.` }
   },
 
