@@ -2930,6 +2930,10 @@ export async function measureCollectionNav(browser: LaunchedBrowser, url: string
       return { x: 0, y: 0, text: '', visible: false, inputs: inputs.length, anyFilterUi }
     }).catch(() => null)
     let opt = await findOption()
+    // the page could not be read (it was still changing address: manitobah.com/collections/womens moves to
+    // /collections/footwear/women): try once more, and never call that "no filters"
+    if (!opt) { await sleep(1500); opt = await findOption() }
+    if (!opt) return
     if (opt && !opt.visible && (opt as { inputs?: number }).inputs) {
       // the options sit in a closed group or a drawer: open the first closed group, or the "Filter" button
       const opener = await page.evaluate(() => {
