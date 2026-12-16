@@ -3971,6 +3971,268 @@ export async function measureSearch(browser: LaunchedBrowser, url: string, pick:
 }
 
 /**
+ * Search suggestions as the shopper types (desktop, private window): open the header search, type the
+ * first 3 letters of a store word one key at a time, and watch up to 4.5 s for what appears under the box.
+ * Only newly shown things count (product links, category links, plain text suggestions), also inside
+ * shadow roots (search apps draw panels there). `typed` false or `opened` null: we could not try.
+ */
+export type SearchSuggest = {
+  letters: string
+  opened: 'field' | 'button' | null
+  typed: boolean
+  wall: boolean
+  products: number
+  withImage: number
+  withPrice: number
+  categories: number
+  textItems: number
+  /** a large new layer appeared that we could not read as suggestions */
+  panel: boolean
+  /** the page has a suggestions component (predictive search, an autocomplete app) */
+  component: boolean
+  afterMs: number | null
+  detail: string
+  ms: number
+}
+
+export async function measureSuggest(browser: LaunchedBrowser, url: string, word: string | null): Promise<SearchSuggest | null> {
+  const t0 = Date.now()
+  const ctx = await browser.createBrowserContext()
+  const out = (o: Partial<SearchSuggest> & { detail: string }): SearchSuggest => ({ letters: '', opened: null, typed: false, wall: false, products: 0, withImage: 0, withPrice: 0, categories: 0, textItems: 0, panel: false, component: false, afterMs: null, ms: Date.now() - t0, ...o })
+  const run = async (): Promise<SearchSuggest> => {
+    const page = await ctx.newPage()
+    await page.setViewport({ width: DESKTOP.width, height: DESKTOP.height })
+    await prepare(page)
+    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20000 }).catch(() => null)
+    await page.waitForNetworkIdle({ idleTime: 600, timeout: 5000 }).catch(() => {})
+    if (await walled(page)) return out({ wall: true, detail: 'bot check' })
+    // pop-ups off (they cover the field), then let cart and search panels show again
+    await cleanPage(page).catch(() => {})
+    await liftPopupHiding(page)
+    // the word: a menu category, else the first product's name (3 letters that surely match something)
+    let w = (word || '').trim()
+    if (!w) {
+      w = await page
+        .evaluate(async () => {
+          const root = (((window as any).Shopify?.routes?.root as string | undefined) || '/').replace(/\/?$/, '/')
+          const r = await fetch(`${root}products.json?limit=1`).catch(() => null)
+          const p = r && r.ok ? ((await r.json()).products || [])[0] : null
+          return p ? String(p.title || '') : ''
+        })
+        .catch(() => '')
+    }
+    const letters = (w.toLowerCase().match(/[\p{L}\p{N}]+/u)?.[0] || '').slice(0, 3)
+    if (letters.length < 2) return out({ detail: 'no word to type' })
+
+    // everything shown now is "before": only what appears after typing counts
+    await page.evaluate(() => {
+      const visit = (root: Document | ShadowRoot) => {
+        root.querySelectorAll('*').forEach((el) => {
+          const r = el.getBoundingClientRect()
+          if (r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden') el.setAttribute('data-cxo-was', '1')
+          if (el.shadowRoot) visit(el.shadowRoot)
+        })
+      }
+      visit(document)
+    }).catch(() => {})
+
+    // a search field already on screen, else a search button or link in the header that opens one
+    const SEARCH_WORD = 'search|zoek|recherche|rechercher|suche|suchen|buscar|búsqueda|cerca|ricerca|pesquisa|szukaj|sök|søg'
+    const findField = () =>
+      page.evaluate(() => {
+        const shown = (el: Element) => {
+          const r = el.getBoundingClientRect()
+          const s = getComputedStyle(el)
+          return r.width > 20 && r.height > 10 && s.visibility !== 'hidden' && s.display !== 'none' && r.top < window.innerHeight && r.bottom > 0
+        }
+        const all: HTMLInputElement[] = []
+        const visit = (root: Document | ShadowRoot) => {
+          root.querySelectorAll('input').forEach((i) => all.push(i as HTMLInputElement))
+          root.querySelectorAll('*').forEach((el) => el.shadowRoot && visit(el.shadowRoot))
+        }
+        visit(document)
+        // really on screen: the top element at its centre (a field in a closed drawer is still laid out, but covered or clipped)
+        const hitAt = (el: Element) => {
+          const r = el.getBoundingClientRect()
+          const root = el.getRootNode() as Document | ShadowRoot
+          return ("elementFromPoint" in root ? root : document).elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+        }
+        // the element on top is the field, part of it, or its own label or form (Dawn draws the label over the field)
+        const related = (el: Element, hit: Element) =>
+          hit === el || el.contains(hit) || hit.contains(el) || (hit as HTMLElement).shadowRoot?.contains(el) === true ||
+          (!!el.closest('form') && hit.closest('form') === el.closest('form')) || (hit.tagName === 'LABEL' && (hit as HTMLLabelElement).htmlFor === el.id)
+        // a pop-up that came after cleanPage (Klaviyo, partakefoods.com): a large fixed layer with no search field in it
+        const popupOver = (hit: Element) => {
+          for (let n: Element | null = hit; n && n !== document.body; n = n.parentElement) {
+            if (getComputedStyle(n).position !== 'fixed') continue
+            const r = n.getBoundingClientRect()
+            if (r.width * r.height < window.innerWidth * window.innerHeight * 0.3 || n.querySelector('input[type="search"], input[name="q"]')) return null
+            return n as HTMLElement
+          }
+          return null
+        }
+        const onTop = (el: Element) => {
+          for (let n: Element | null = el; n; n = n.parentElement) if (Number(getComputedStyle(n).opacity) < 0.1) return false
+          let hit = hitAt(el)
+          if (hit && !related(el, hit)) {
+            const pop = popupOver(hit)
+            if (pop) {
+              pop.style.setProperty('display', 'none', 'important')
+              hit = hitAt(el)
+            }
+          }
+          return !!hit && related(el, hit)
+        }
+        // a phone menu or side drawer is not the desktop search (cleanPage can bring brightland.co's onto the page)
+        const inMenu = (el: Element) => {
+          for (let n: Element | null = el; n; n = n.parentElement)
+            if (/mobile[-_ ]?(menu|nav)|menu[-_ ]?drawer|nav[-_ ]?drawer|off-?canvas|side[-_ ]?(menu|nav)|hamburger/i.test(`${n.id} ${typeof n.className === 'string' ? n.className : ''}`)) return true
+          return false
+        }
+        const field = all.find((i) => shown(i) && onTop(i) && !inMenu(i) && !i.disabled && (i.type === 'search' || i.name === 'q' || /search|zoek|recherche|such|busca|cerca/i.test(`${i.placeholder} ${i.getAttribute('aria-label') || ''} ${i.className} ${i.id}`)))
+        if (!field) return false
+        document.querySelectorAll('[data-cxo-field]').forEach((x) => x.removeAttribute('data-cxo-field'))
+        field.setAttribute('data-cxo-field', '1')
+        return true
+      }).catch(() => false)
+    const debug = (what: string, data?: unknown) => process.env.SCANV2_DEBUG && console.log('[suggest]', what, data === undefined ? '' : JSON.stringify(data))
+    if (process.env.SCANV2_DEBUG)
+      debug('fields', await page.evaluate(() => Array.from(document.querySelectorAll('input')).filter((i) => i.type === 'search' || i.name === 'q').map((i) => {
+        const r = i.getBoundingClientRect()
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+        return { top: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), vis: getComputedStyle(i).visibility, hit: hit ? `${hit.tagName}.${String(hit.className).slice(0, 30)}` : null }
+      })).catch(() => null))
+    let opened: SearchSuggest['opened'] = (await findField()) ? 'field' : null
+    if (!opened) {
+      const clicked = await page.evaluate((words: string) => {
+        const re = new RegExp(words, 'i')
+        const top = (el: Element) => el.getBoundingClientRect().top < 200
+        const cands = Array.from(document.querySelectorAll('header a, header button, header summary, header [role="button"], [role="banner"] a, [role="banner"] button, a[href$="/search"], a[href*="/search?"], details-modal summary, predictive-search summary')) as HTMLElement[]
+        const hit = cands.find((el) => {
+          const r = el.getBoundingClientRect()
+          if (!(r.width > 0 && r.height > 0) || !top(el)) return false
+          const label = `${el.getAttribute('aria-label') || ''} ${el.getAttribute('title') || ''} ${el.className} ${el.id} ${(el as HTMLAnchorElement).getAttribute?.('href') || ''} ${el.innerText || ''}`
+          return re.test(label) && !/close|fermer|sluiten/i.test(label)
+        })
+        if (!hit) return false
+        hit.click()
+        return true
+      }, SEARCH_WORD).catch(() => false)
+      debug('button clicked', clicked)
+      if (clicked) {
+        await new Promise((r) => setTimeout(r, 900))
+        // a search link may have gone to the search page: that page's own field is fine to type in
+        await page.waitForNetworkIdle({ idleTime: 400, timeout: 2500 }).catch(() => {})
+        if (await findField()) opened = 'button'
+        else if (process.env.SCANV2_DEBUG)
+          debug('fields after click', await page.evaluate(() => Array.from(document.querySelectorAll('input')).filter((i) => i.type === 'search' || i.name === 'q').map((i) => {
+            const r = i.getBoundingClientRect()
+            const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+            return { top: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), vis: getComputedStyle(i).visibility, hit: hit ? `${hit.tagName}.${String(hit.className).slice(0, 30)}` : null }
+          })).catch(() => null))
+      }
+    }
+    if (!opened) return out({ letters, detail: 'no search box found' })
+
+    const field = await page.$('[data-cxo-field]').catch(() => null)
+    if (!field) return out({ letters, opened, detail: 'search box went away' })
+    await field.click().catch(() => {})
+    await field.focus().catch(() => {})
+    // after the click: something the click itself opened (a search drawer) is not a suggestion
+    await page.evaluate(() => {
+      const visit = (root: Document | ShadowRoot) => {
+        root.querySelectorAll('*').forEach((el) => {
+          const r = el.getBoundingClientRect()
+          if (r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden') el.setAttribute('data-cxo-was', '1')
+          if (el.shadowRoot) visit(el.shadowRoot)
+        })
+      }
+      visit(document)
+    }).catch(() => {})
+    const typedStart = Date.now()
+    await page.keyboard.type(letters, { delay: 140 }).catch(() => {})
+    const typed = await field.evaluate((el, l) => ((el as HTMLInputElement).value || '').toLowerCase().includes(l), letters).catch(() => false)
+    if (!typed) return out({ letters, opened, detail: 'typing did not reach the search box' })
+
+    const read = () =>
+      page.evaluate(() => {
+        const PRICE = /([$€£¥₹]|kr|zł|chf)\s?\d|\d[\d.,]*\s?([$€£]|kr|zł|chf)/i
+        const fresh = (el: Element) => {
+          if (el.hasAttribute('data-cxo-was')) return false
+          const r = el.getBoundingClientRect()
+          const s = getComputedStyle(el)
+          return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && r.top < window.innerHeight && r.bottom > 0
+        }
+        const links: HTMLAnchorElement[] = []
+        const opts: Element[] = []
+        let bigLayer = false
+        const visit = (root: Document | ShadowRoot) => {
+          root.querySelectorAll('a[href]').forEach((a) => links.push(a as HTMLAnchorElement))
+          root.querySelectorAll('[role="option"], [class*="suggest" i] li, [class*="predictive" i] li, [class*="autocomplete" i] li, [class*="suggestion" i]').forEach((x) => opts.push(x))
+          root.querySelectorAll('*').forEach((el) => {
+            if (!bigLayer && !el.hasAttribute('data-cxo-was')) {
+              const r = el.getBoundingClientRect()
+              if (r.width > 250 && r.height > 120 && r.top < window.innerHeight && r.bottom > 0 && getComputedStyle(el).visibility !== 'hidden') bigLayer = true
+            }
+            if (el.shadowRoot) visit(el.shadowRoot)
+          })
+        }
+        visit(document)
+        const products = new Map<string, { image: boolean; price: boolean }>()
+        const cats = new Set<string>()
+        for (const a of links) {
+          if (!fresh(a)) continue
+          const path = a.pathname
+          const h = (path.split('/products/')[1] || '').split(/[/?#]/)[0]
+          if (h) {
+            let card: Element = a
+            for (let n: Element | null = a.parentElement, k = 0; n && k < 4; n = n.parentElement, k++) {
+              if (Array.from(n.querySelectorAll('a[href*="/products/"]')).some((x) => ((x as HTMLAnchorElement).pathname.split('/products/')[1] || '').split(/[/?#]/)[0] !== h)) break
+              card = n
+            }
+            const prev = products.get(h) || { image: false, price: false }
+            const bg = Array.from(card.querySelectorAll('*')).some((x) => /url\(/.test(getComputedStyle(x).backgroundImage))
+            products.set(h, {
+              image: prev.image || card.querySelectorAll('img, picture, svg image').length > 0 || bg,
+              price: prev.price || PRICE.test((card as HTMLElement).innerText || card.textContent || ''),
+            })
+          } else if (/\/collections\/[^/?#]+/.test(path)) cats.add(path)
+        }
+        const text = opts.filter((o) => fresh(o) && ((o as HTMLElement).innerText || '').trim().length > 1 && !o.querySelector('a[href*="/products/"]')).length
+        const list = Array.from(products.values())
+        // the theme or an app has a suggestions component: if it showed nothing, our typing probably did not trigger it
+        const component = !!document.querySelector('predictive-search, [data-predictive-search], [class*="predictive" i], [class*="autocomplete" i], [class*="search-suggest" i], [id*="predictive" i]')
+        return { products: list.length, withImage: list.filter((p) => p.image).length, withPrice: list.filter((p) => p.price).length, categories: cats.size, textItems: text, panel: bigLayer, component }
+      }).catch(() => null)
+
+    // up to 4.5 s after the last key: stop early once products show, after one more beat for prices and images
+    let last: Awaited<ReturnType<typeof read>> = null
+    let afterMs: number | null = null
+    const until = Date.now() + 4500
+    while (Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 300))
+      last = await read()
+      if (last && (last.products || last.textItems)) {
+        if (afterMs === null) afterMs = Date.now() - typedStart
+        await new Promise((r) => setTimeout(r, 700))
+        last = (await read()) || last
+        break
+      }
+    }
+    if (process.env.SCANV2_DEBUG_DIR) await page.screenshot({ path: `${process.env.SCANV2_DEBUG_DIR}/suggest-${new URL(url).hostname}.png` }).catch(() => {})
+    if (!last) return out({ letters, opened, typed, detail: 'could not read the page after typing' })
+    return out({ letters, opened, typed, ...last, afterMs, detail: last.products ? 'product suggestions' : last.textItems ? 'text suggestions' : last.panel ? 'a new layer we could not read' : 'nothing appeared' })
+  }
+  try {
+    return await Promise.race([run(), new Promise<null>((r) => setTimeout(() => r(null), 20000))])
+  } catch {
+    return null
+  } finally {
+    await Promise.race([ctx.close().catch(() => {}), new Promise((r) => setTimeout(r, 3000))])
+  }
+}
+
+/**
  * Product page: the ingredient list or nutrition / supplement facts, read from the page code (so text in
  * closed tabs and accordions counts), and label images with their real size.
  */
@@ -4911,6 +5173,7 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
     const isShopify = await desktop.evaluate(() => !!(window as any).Shopify).catch(() => false)
     if (opts.extended) (facts as Record<string, unknown>).hover = await measureHover(desktop).catch(() => [])
     let searchP: Promise<SearchCheck | null> | null = null
+    let suggestP: Promise<SearchSuggest | null> | null = null
     // icon labels, videos with sound, order-tracking links: read from the page code (< 1 s)
     ;(facts as Record<string, unknown>).pageChecks = await readPageChecks(desktop).catch(() => null)
     if (opts.extended) {
@@ -4928,6 +5191,8 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
         const pick = await cap(pickMenuCategory(desktop), 3000)
         ;(facts as Record<string, unknown>).menuCategory = pick
         if (pick) searchP = measureSearch(browser, finalUrl, pick).catch(() => null)
+        // then type 2-3 letters in the header search: do suggestions appear? (same private-window slot: two tabs at most)
+        suggestP = (searchP ?? Promise.resolve(null)).then(() => measureSuggest(browser, finalUrl, pick?.word ?? null)).catch(() => null)
       }
     }
     if (opts.extended) {
@@ -5051,6 +5316,10 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
     if (searchP) {
       ;(facts as Record<string, unknown>).search = await searchP
       if (process.env.SCANV2_DEBUG) console.log('[search]', JSON.stringify((facts as Record<string, unknown>).search))
+    }
+    if (suggestP) {
+      ;(facts as Record<string, unknown>).suggest = await suggestP
+      if (process.env.SCANV2_DEBUG) console.log('[suggest]', JSON.stringify((facts as Record<string, unknown>).suggest))
     }
     if (navP) {
       ;(facts as Record<string, unknown>).collectionNav = await navP

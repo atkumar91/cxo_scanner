@@ -510,6 +510,29 @@ export const MEASURED: Record<string, Measure> = {
   },
 
   // Search: does a category word from the store's own menu find that category's products?
+  // Does search suggest products and categories as the shopper types? (typed 3 letters in the header search)
+  // Airtable: suggestions with product images and prices, plus matching categories → pass; nothing until
+  // Enter, or text-only suggestions → fail; no search or under ~20 products → not relevant. A fail needs
+  // proof that our typing reached the box; products without categories waits for Louis (couldn't check).
+  recPKeMkL99ewxiFu: (_ev, f) => {
+    const small = smallCatalog(f, 20)
+    if (small) return small
+    const s = f.suggest as import('./capture').SearchSuggest | null | undefined
+    if (!s || s.wall || !s.opened || !s.typed) return null
+    const typed = `"${s.letters}"`
+    if (s.products > 0) {
+      if (s.withImage > 0 && s.withPrice > 0 && s.categories > 0)
+        return { answer: 'pass', evidence: `Typing ${typed} in the search box shows suggestions right away: ${s.products} product${s.products === 1 ? '' : 's'} with pictures and prices, plus ${s.categories} matching categor${s.categories === 1 ? 'y' : 'ies'}.` }
+      if (s.withImage === 0 && s.withPrice === 0)
+        return { answer: 'fail', evidence: `Typing ${typed} in the search box only suggests product names, with no pictures or prices.` }
+      return null
+    }
+    if (s.textItems > 0) return { answer: 'fail', evidence: `Typing ${typed} in the search box only shows text suggestions, with no products, pictures or prices.` }
+    // a new layer we could not read, or a suggestions component that stayed empty: not proof of a fail
+    if (s.panel || s.component) return null
+    return { answer: 'fail', evidence: `Typing ${typed} in the search box shows no suggestions: shoppers have to press Enter to see any products.` }
+  },
+
   recgzCeCt88qIsOG2: (_ev, f) => {
     const small = smallCatalog(f, 20)
     if (small) return small
@@ -871,7 +894,7 @@ export const MEASURED: Record<string, Measure> = {
   // Search checkpoints on small stores: with under 20 products the whole range fits in the menu
   ...Object.fromEntries(
     // (the no-results page and the search-test checkpoints have their own rules above: they check the catalog size first)
-    ['recjEVPpCRkdi17EE', 'recHkGvsYH1vmYzwt', 'recPKeMkL99ewxiFu', 'rec9YqyUjHjIYlVIH'].map((id) => [
+    ['recjEVPpCRkdi17EE', 'recHkGvsYH1vmYzwt', 'rec9YqyUjHjIYlVIH'].map((id) => [
       id,
       (_ev: Evidence, f: F) => smallCatalog(f, 20),
     ]),
