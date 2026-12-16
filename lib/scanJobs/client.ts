@@ -49,7 +49,8 @@ export async function snapshotFromStorage(): Promise<ScanSnapshot | null> {
   }
 }
 
-export type ScanJobHandle = { done: () => Promise<void>; stop: () => void };
+type BrowserStep = "resolve" | "capture";
+export type ScanJobHandle = { done: () => Promise<void>; stop: () => void; fail: (reason: string, step?: BrowserStep) => Promise<void>; step: (step: BrowserStep) => void };
 
 export function startScanJob(input: { scanId: string; email: string; url: string }): ScanJobHandle {
   let id: string | null = null;
@@ -101,5 +102,25 @@ export function startScanJob(input: { scanId: string; email: string; url: string
     await fetch(api(`/scan/job/${jobId}/done`), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(snap), keepalive: snap.previewDesktop ? false : true }).catch(() => {});
   };
 
-  return { done, stop };
+  // the scan errored and the page shows "Try again": fail the job now (clear reason + alert), instead of
+  // leaving it "running" — the heartbeat would keep it alive and the sweeper would only find it minutes later
+  const fail = async (reason: string, step: BrowserStep = "capture") => {
+    await ready;
+    if (!id) return stop();
+    const jobId = id;
+    stop();
+    await fetch(api(`/scan/job/${jobId}/fail`), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason, step }), keepalive: true }).catch(() => {});
+  };
+
+  // where the scan got to (stored on the job, shown if it gets stuck): sent once per change, with a heartbeat
+  let lastStep = "";
+  const step = (s: BrowserStep) => {
+    if (s === lastStep) return;
+    lastStep = s;
+    void ready.then(() => {
+      if (id && !stopped) fetch(api(`/scan/job/${id}/beat`), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ step: s }), keepalive: true }).catch(() => {});
+    });
+  };
+
+  return { done, stop, fail, step };
 }

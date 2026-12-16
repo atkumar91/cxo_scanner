@@ -1000,12 +1000,12 @@ export default function Home() {
         setAnalyzedUrl(gotComplete.url ?? urlParam);
         setRedirectWarning(gotComplete.redirectWarning ?? null);
       } else {
-        setError("No capture data returned.");
+        // the live preview ended early (heavy page, time limit): the scan runs on its own and shows
+        // its own error card if it fails, so no red banner over a scan that is still working
+        console.warn("Website preview: no capture data returned");
       }
     } catch (err: unknown) {
-      setError(
-        err instanceof Error ? err.message : "An unexpected error occurred.",
-      );
+      // same: a preview-only failure ("detached Frame", capture failed) is logged, not shown as an error
       console.error("Website preview stream error:", err);
       releaseRuleScanGate();
     } finally {
@@ -1194,6 +1194,9 @@ export default function Home() {
     // register the scan: if this tab closes or goes quiet, the server finishes it and emails the results
     scanJobRef.current?.stop();
     scanJobRef.current = startScanJob({ scanId, email: emailTrimmed, url: urlResult.data! });
+    // where the scan got to, for the job's failed step if it errors
+    let jobStep: "resolve" | "capture" = "resolve";
+    scanJobRef.current?.step("resolve");
 
     try {
       setIsStartingScan(true);
@@ -1354,6 +1357,8 @@ export default function Home() {
       const pageOnly = raw.filter((r) => { const ids = (r.pageTypeIds || []).map((x) => x.toLowerCase()); return !(ids.length && ids.every((x) => x === CART)); }).length;
       try { localStorage.setItem("scanPageChecks", String(pageOnly || rulesToUse.length)); } catch {}
       const batches = prepareBatches(validUrl, scanRules);
+      jobStep = "capture";
+      scanJobRef.current?.step("capture");
       await processBatches(batches, { email: emailTrimmed, scanId });
 
       // The preview capture ran alongside the scan; make sure its gate has settled
@@ -1373,8 +1378,11 @@ export default function Home() {
 
     } catch (err) {
       console.error(err);
+      const reason = err instanceof Error && err.message ? err.message : "Something went wrong during the scan.";
+      // the job ends now as failed (clear reason, team alerted), not "running" until the sweeper finds it
+      void scanJobRef.current?.fail(reason, jobStep);
       // back to the card with "Try again" instead of a dead loader
-      setUrlError(err instanceof Error && err.message ? err.message : "Something went wrong during the scan.");
+      setUrlError(reason);
       setShowAnalyze(false);
     } finally {
       // Only reset button loading. Do NOT setShowAnalyze(false) here on success —

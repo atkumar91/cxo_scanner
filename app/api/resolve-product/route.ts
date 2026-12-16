@@ -1,5 +1,6 @@
 import { homeMarket, homeUrl } from '@/lib/scanV2/market'
 import { NextRequest, NextResponse } from 'next/server'
+import { IGNORED_PRODUCT as IGNORE, productLinks } from '@/lib/scanV2/productLinks'
 
 /**
  * GET /api/resolve-product?url=…  → { url, resolved, how }
@@ -17,32 +18,11 @@ export const runtime = 'nodejs'
 export const maxDuration = 20
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
-const IGNORE = /gift-?card|carte-cadeau|cadeaubon|gutschein|sample|test-product|shipping-protection|route-package|insurance/i
 
 async function get(u: string) {
   const r = await fetch(u, { headers: { 'user-agent': UA, accept: 'text/html,application/json' }, redirect: 'follow', cache: 'no-store', signal: AbortSignal.timeout(9000) })
   if (!r.ok) throw new Error(String(r.status))
   return { text: await r.text(), finalUrl: r.url }
-}
-
-/** Real product links in a page, in page order, as absolute URLs on the store's own origin. */
-function productLinks(html: string, origin: string, max = 6): string[] {
-  // skip the header and footer: product links there are menus, not the catalogue
-  const main = html.replace(/<header[\s\S]*?<\/header>/gi, '').replace(/<footer[\s\S]*?<\/footer>/gi, '')
-  const out: string[] = []
-  for (const m of Array.from(main.matchAll(/href=["']((?:https?:\/\/[^"'/]+)?(?:\/[a-z]{2}(?:-[a-z]{2})?)?\/(?:collections\/[^"'/?#]+\/)?products\/[^"'?#]+)/gi))) {
-    if (out.length >= max) break
-    const href = m[1]
-    if (IGNORE.test(href)) continue
-    try {
-      const u = new URL(href, origin)
-      if (u.origin !== origin) continue
-      u.pathname = u.pathname.replace(/\/collections\/[^/]+(?=\/products\/)/, '')
-      const clean = u.origin + u.pathname
-      if (!out.includes(clean)) out.push(clean)
-    } catch {}
-  }
-  return out
 }
 
 /** A product a visitor can buy here: Shopify says it is available and it is not a hidden listing
@@ -81,7 +61,8 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid URL' }, { status: 400 })
   }
   const same = { url: start.toString(), resolved: false }
-  if (/\/products\/[^/]+/.test(start.pathname)) return NextResponse.json(same)
+  // already a product (a /products/category/… listing is not: bellroy)
+  if (/\/products\/[^/]+/.test(start.pathname) && !/\/products\/categor(y|ies)(\/|$)/i.test(start.pathname)) return NextResponse.json(same)
 
   // the store's real origin (www, a custom domain after a redirect)
   let origin = start.origin

@@ -14,6 +14,17 @@ export const WAIT_EMAIL_MS = 60 * 60_000
 export const TOO_OLD_MS = 2 * 3600_000
 /** How many times the sweeper runs a dead scan again before failing it. */
 export const MAX_RETRIES = 1
+/**
+ * A browser scan's heartbeat keeps its job alive for this long after it was created, no longer. A tab
+ * left open on a page where the scan hung (bombas: a bot wall) used to beat forever, so the job stayed
+ * "running" and the sweeper never saw it. Past this the job goes quiet and is retried, then failed + alerted.
+ * Real scans take 1–4 minutes (slowest in the 50-store run: 249 s).
+ */
+export const MAX_BROWSER_MS = 10 * 60_000
+
+/** Heartbeats only count for jobs created after this (ISO time). */
+export const beatCutoff = (now: number) => new Date(now - MAX_BROWSER_MS).toISOString()
+
 /** Statuses a scan passes through on its way to done or failed. */
 export const OPEN_STATUSES = ['running', 'server', 'capturing', 'captured', 'judging'] as const
 

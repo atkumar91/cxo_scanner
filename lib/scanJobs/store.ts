@@ -2,6 +2,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { noStoreFetch } from '@/lib/supabaseFetch'
 import { isMissingColumnError, stepWriter, type JobStep } from './steps'
+import { beatCutoff } from './sweepRules'
 
 // background scans (lib/scanJobs/background) also pass through: capturing → captured → judging
 export type JobStatus = 'running' | 'server' | 'done' | 'failed' | 'capturing' | 'captured' | 'judging'
@@ -78,8 +79,9 @@ export async function getJob(id: string): Promise<ScanJob | null> {
   return (data as ScanJob) || null
 }
 
+/** The scan page is still open. Counts only for MAX_BROWSER_MS after the job was created (see sweepRules). */
 export async function heartbeat(id: string): Promise<void> {
-  await db().from(T).update({ heartbeat_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', id).eq('status', 'running')
+  await db().from(T).update({ heartbeat_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', id).eq('status', 'running').gt('created_at', beatCutoff(Date.now()))
 }
 
 /** The server takes the scan over only if the browser has gone quiet and nobody else has. */
@@ -116,6 +118,14 @@ export async function failJob(id: string, message: string, step?: JobStep): Prom
   if (error) console.warn(`[scan-job] fail not saved ${id}: ${error.message}`)
   // where it failed, in its own write so a missing step column can't stop the failure above
   if (step) await steps.failedStep(id, step)
+  return (data as ScanJob) || null
+}
+
+/** Fail a job the browser still runs (status running) — null if the server took it over or it ended meanwhile. */
+export async function failRunningJob(id: string, message: string, step?: JobStep): Promise<ScanJob | null> {
+  const { data, error } = await db().from(T).update({ status: 'failed', error: message.slice(0, 500), updated_at: new Date().toISOString() }).eq('id', id).eq('status', 'running').select('*').maybeSingle()
+  if (error) console.warn(`[scan-job] fail not saved ${id}: ${error.message}`)
+  if (data && step) await steps.failedStep(id, step)
   return (data as ScanJob) || null
 }
 

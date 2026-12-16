@@ -29,6 +29,9 @@ export function detectPageTypeFromUrl(url: string): UrlPageType {
     // (/collections/x/products/y is a product page)
     const ci = segments.findIndex((s) => s === 'collections' || s === 'collection')
     if (ci >= 0 && !segments.slice(ci + 2).some((s) => productPatterns.includes(s))) return 'category'
+    // a category listing under /products (bellroy.com/products/category/backpacks): not a product
+    const pi = segments.findIndex((s) => s === 'products' || s === 'product')
+    if (pi >= 0 && /^categor(y|ies)$/.test(segments[pi + 1] || '')) return 'category'
     const hasProductKeyword = segments.some((segment) => productPatterns.includes(segment))
     const hasAmazonASIN = segments.some((segment) => /^[a-z0-9]{10}$/i.test(segment))
     if (hasProductKeyword || hasAmazonASIN) return 'product'
