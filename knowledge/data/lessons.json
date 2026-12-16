@@ -82,7 +82,19 @@
   ]
  },
  "rec45kbozgtwY3yoD": {
-  "decisions": [],
+  "decisions": [
+   {
+    "answer": "pass",
+    "at": "2026-12-16T07:03:13.296Z",
+    "scan": "b9478c4b-d6a5-464d-b35f-49c06a70a47d",
+    "scanner": "fail",
+    "second": "",
+    "url": "https://www.allbirds.com/products/womens-cruiser-slip-on-canvas",
+    "why": "customer flag",
+    "winner": "you",
+    "you": "pass"
+   }
+  ],
   "notes": [
    {
     "at": "2026-11-09T11:59:27.043Z",
