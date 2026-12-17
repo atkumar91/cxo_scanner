@@ -3471,12 +3471,12 @@ export async function addToCartFeedback(
   try {
     const first = await attempt(45000)
     // a browser error ("Connection closed", "detached Frame", a click that failed): once more in a fresh window
-    if (first.kind !== 'unclear' || !/^failed|click failed|detached|Target closed|Connection closed/i.test(first.detail) || Date.now() - t0 > 30000) return first
+    if (first.kind !== 'unclear' || !/^failed|click failed|detached|Target closed|Connection closed/i.test(first.detail) || Date.now() - t0 > 20000) return first
     const c0 = ctx as { close: () => Promise<void> } | null
     if (c0) await Promise.race([c0.close().catch(() => {}), new Promise((r) => setTimeout(r, 3000))])
     ctx = null
     tile = undefined
-    const second = await attempt(30000)
+    const second = await attempt(25000)
     return second.kind === 'unclear' ? { ...second, detail: `${second.detail} (second try; first: ${first.detail})` } : second
   } finally {
     const c = ctx as { close: () => Promise<void> } | null
@@ -5366,9 +5366,10 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
     // collection pages: press back after opening a product, and click one filter (private window, alongside the phone visit)
     const navP = opts.extended && detectPageTypeFromUrl(finalUrl) === 'category' ? measureCollectionNav(browser, finalUrl).catch(() => null) : null
     // search suggestions (#4) on product and collection pages too: the header search is the same on every page.
-    // After the other private-window tests (one at a time), with no menu word: it picks letters from the store's products
+    // Alongside add to cart or the collection test (two private windows at most, as on homepages): run after them,
+    // a slow add to cart pushed product scans past the 300 s limit. No menu word: it picks letters from the products
     if (opts.extended && !suggestP && detectPageTypeFromUrl(finalUrl) !== 'homepage')
-      suggestP = (zoomRun ?? atcP ?? navP ?? Promise.resolve(null)).then(() => measureSuggest(browser, finalUrl, null)).catch(() => null)
+      suggestP = measureSuggest(browser, finalUrl, null).catch(() => null)
     await (mobileP ?? runMobile())
     if (zoomRun) {
       ;(facts as Record<string, unknown>).zoom = await zoomRun
