@@ -3460,7 +3460,7 @@ export async function addToCartFeedback(
     if (/drawer opened/.test(res.note)) return done('drawer', 'a cart panel with a checkout button')
     // something large appeared that we cannot read as a cart: never a fail
     // the store's cart confirms the item went in, and a large panel slid over the page at that moment: that is the feedback
-    if (seen?.overlay && added === true) return done('drawer', `a panel covering ${Math.round(seen.overlay.share * 100)}% of the window opened as the item went in`)
+    if (seen?.overlay && (added === true || res.ok)) return done('drawer', `a panel covering ${Math.round(seen.overlay.share * 100)}% of the window opened as the item went in`)
     if (seen?.overlay) return unclear(`a layer covering ${Math.round(seen.overlay.share * 100)}% of the window appeared, not recognisable as a cart`)
     if (!res.ok && added !== true) return unclear(`could not add the item: ${res.note}`)
     // nothing seen: only a failure when the store's own cart confirms the item really went in
@@ -3478,7 +3478,7 @@ export async function addToCartFeedback(
     }
   }
   try {
-    const first = await attempt(30000)
+    const first = await attempt(36000)
     // a browser error ("Connection closed", "detached Frame", a click that failed): once more in a fresh window
     if (first.kind !== 'unclear' || !/^failed|click failed|detached|Target closed|Connection closed/i.test(first.detail) || (Date.now() - t0 > 20000 && b.connected)) return first
     const c0 = ctx as { close: () => Promise<void> } | null
@@ -3540,7 +3540,8 @@ async function clickAddToCart(page: Page): Promise<{ ok: boolean; note: string; 
     const needsChoice = !s0.found || s0.disabled
     if (!s0.found) {
       const asks = await page.evaluate(() => Array.from(document.querySelectorAll('button, [role="button"]')).some((b) => /select (a |your )?(size|colou?r|option)|choose (a |your )?(size|option)|kies (je |een )?maat|choisi(r|ssez) (une |votre )?taille|größe wählen|selecciona/i.test((b as HTMLElement).innerText || ''))).catch(() => false)
-      if (!asks) return { ok: false, note: 'no add-to-cart button found' }
+      const soldOut = await page.evaluate(() => Array.from(document.querySelectorAll('form[action*="/cart/add"] [type="submit"], button[name="add"], [class*="notify" i], button')).some((b) => /^(sold ?out|épuisé|ausverkauft|uitverkocht|agotado|esaurito)$|notify me when|back in stock/i.test(((b as HTMLElement).innerText || (b as HTMLElement).textContent || '').trim()))).catch(() => false)
+      if (!asks) return { ok: false, note: soldOut ? 'the product is sold out (no add-to-cart button, only "Sold out" or "Notify me")' : 'no add-to-cart button found' }
     }
     // a required choice first (size, colour…): the first option that isn't sold out
     if (needsChoice) {
@@ -3576,8 +3577,8 @@ async function clickAddToCart(page: Page): Promise<{ ok: boolean; note: string; 
       if (!s0.found || s0.disabled) return { ok: false, note: 'add-to-cart button stays disabled (option needed)' }
     }
     await page.mouse.click(s0.x!, s0.y!)
-    await new Promise((r) => setTimeout(r, 2500))
-    await page.waitForNetworkIdle({ idleTime: 600, timeout: 6000 }).catch(() => {})
+    await new Promise((r) => setTimeout(r, 1500))
+    await page.waitForNetworkIdle({ idleTime: 500, timeout: 3500 }).catch(() => {})
     // did it work? a cart drawer / dialog with a checkout button, or a cart count in the header that changed
     const after = await page.evaluate((before: string) => {
       const CART = /cart|bag|basket|panier|warenkorb|winkelwagen|carrito|carrello|koszyk/i
@@ -3596,8 +3597,8 @@ async function clickAddToCart(page: Page): Promise<{ ok: boolean; note: string; 
       const cartJs = () => page.evaluate(async () => { try { const r = await fetch('/cart.js'); return r.ok ? (await r.json()).item_count as number : null } catch { return null } }).catch(() => null)
       const c0 = await cartJs()
       await page.evaluate(() => (document.querySelector('[data-cxo-atc]') as HTMLElement | null)?.click()).catch(() => {})
-      await new Promise((r) => setTimeout(r, 2500))
-      await page.waitForNetworkIdle({ idleTime: 600, timeout: 5000 }).catch(() => {})
+      await new Promise((r) => setTimeout(r, 1500))
+      await page.waitForNetworkIdle({ idleTime: 500, timeout: 3000 }).catch(() => {})
       const c1 = await cartJs()
       if (variant || (typeof c0 === 'number' && typeof c1 === 'number' && c1 > c0)) {
         ok = true
