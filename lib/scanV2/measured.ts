@@ -363,7 +363,7 @@ export const MEASURED: Record<string, Measure> = {
     if (z.zoom === 'hover' || z.zoom === 'lightbox') {
       // blurry: the image file is much smaller than the zoomed view shows it
       if (z.filePx && z.shownPx && z.filePx < z.shownPx * 0.75) return { answer: 'fail', evidence: `The zoomed image is blurry: the file is ${z.filePx}px wide but shown ${z.shownPx}px wide.` }
-      return { answer: 'pass', evidence: z.zoom === 'hover' ? 'The product image zooms in when the mouse moves over it.' : 'Clicking the product image opens a larger view to see the details.' }
+      return { answer: 'pass', evidence: z.zoom === 'hover' ? 'The product image zooms in when the mouse moves over it.' : /double/.test(z.detail || '') ? 'Double-clicking the product image zooms in to see the details.' : 'Clicking the product image opens a larger view to see the details.' }
     }
     if (z.zoom === 'none') return { answer: 'fail', evidence: 'Hovering or clicking the main product image does not open a larger view, so shoppers cannot look at the details.' }
     return null
@@ -535,21 +535,27 @@ export const MEASURED: Record<string, Measure> = {
     const s = f.suggest as import('./capture').SearchSuggest | null | undefined
     if (!s) return { answer: 'unknown', evidence: 'The search suggestions test did not run on this page, so we could not check it.' }
     if (s.wall) return { answer: 'unknown', evidence: 'The store blocked our visit, so we could not try its search box.' }
+    if (/^(took too long|failed)/.test(s.detail || '')) return { answer: 'unknown', evidence: `The search suggestions test ${s.detail.startsWith('took') ? 'took too long' : 'failed'} on this page, so we could not check it.` }
+    if (s.detail === 'no word to type') return { answer: 'unknown', evidence: 'We found no word to type (no menu category and no product list), so we could not check the suggestions.' }
     if (!s.opened || !s.typed) return { answer: 'unknown', evidence: s.opened ? 'We opened the search but could not type in it, so we could not check the suggestions.' : 'We could not find a search box or search button to open on this page, so we could not check the suggestions.' }
     const typed = `"${s.letters}"`
+    // typed on the store's /search page (no header search could be opened): say so; "no suggestions" there is no proof
+    const onPage = s.opened === 'page'
+    const where = onPage ? ' (on the store\'s search page: the header search could not be opened)' : ''
     if (s.products > 0) {
       if (s.withImage > 0 && s.withPrice > 0 && s.categories > 0)
-        return { answer: 'pass', evidence: `Typing ${typed} in the search box shows suggestions right away: ${s.products} product${s.products === 1 ? '' : 's'} with pictures and prices, plus ${s.categories} matching categor${s.categories === 1 ? 'y' : 'ies'}.` }
+        return { answer: 'pass', evidence: `Typing ${typed} in the search box shows suggestions right away: ${s.products} product${s.products === 1 ? '' : 's'} with pictures and prices, plus ${s.categories} matching categor${s.categories === 1 ? 'y' : 'ies'}${where}.` }
       if (s.withImage === 0 && s.withPrice === 0)
-        return { answer: 'fail', evidence: `Typing ${typed} in the search box only suggests product names, with no pictures or prices.` }
+        return { answer: 'fail', evidence: `Typing ${typed} in the search box only suggests product names, with no pictures or prices${where}.` }
       // visual product suggestions are there; only part of the full pass is missing (categories, or prices on
       // some): not a fail by the definition (no suggestions or text only), so a pass that names what is missing
       const missing = [s.categories ? '' : 'no matching categories', s.withPrice ? '' : 'no prices', s.withImage ? '' : 'no pictures'].filter(Boolean)
-      return { answer: 'pass', evidence: `Typing ${typed} in the search box shows suggestions right away: ${s.products} product${s.products === 1 ? '' : 's'}${s.withImage ? ` (${s.withImage} with pictures` : ' ('}${s.withPrice ? `${s.withImage ? ', ' : ''}${s.withPrice} with prices` : ''})${s.categories ? `, plus ${s.categories} matching categor${s.categories === 1 ? 'y' : 'ies'}` : ''}.${missing.length ? ` Missing: ${missing.join(', ')}.` : ''}` }
+      return { answer: 'pass', evidence: `Typing ${typed} in the search box shows suggestions right away: ${s.products} product${s.products === 1 ? '' : 's'}${s.withImage ? ` (${s.withImage} with pictures` : ' ('}${s.withPrice ? `${s.withImage ? ', ' : ''}${s.withPrice} with prices` : ''})${s.categories ? `, plus ${s.categories} matching categor${s.categories === 1 ? 'y' : 'ies'}` : ''}.${missing.length ? ` Missing: ${missing.join(', ')}.` : ''}${onPage ? ` Checked${where.replace(' (', ' ').replace(')', '')}.` : ''}` }
     }
-    if (s.textItems > 0) return { answer: 'fail', evidence: `Typing ${typed} in the search box only shows text suggestions, with no products, pictures or prices.` }
+    if (s.textItems > 0) return { answer: 'fail', evidence: `Typing ${typed} in the search box only shows text suggestions, with no products, pictures or prices${where}.` }
     // a new layer we could not read, or a suggestions component that stayed empty: not proof of a fail
     if (s.panel || s.component) return { answer: 'unknown', evidence: `Typing ${typed} opened a suggestions area, but we could not read what it shows (a search app), so we could not check it.` }
+    if (onPage) return { answer: 'unknown', evidence: `Typing ${typed} on the store's search page shows no suggestions, but the header search could not be opened, so we could not check it.` }
     return { answer: 'fail', evidence: `Typing ${typed} in the search box shows no suggestions: shoppers have to press Enter to see any products.` }
   },
 
@@ -851,9 +857,14 @@ export const MEASURED: Record<string, Measure> = {
   recqdZbBbXoGLLZYV: (ev) => {
     const c = (ev.mobileFacts as Record<string, any>)?.cookieBanner
     if (!c) return { answer: 'unknown', evidence: 'The phone view of the page could not be captured, so we could not look for a cookie banner.' }
-    // scans run in an EU region (vercel.json: fra1): no banner for a visitor from the EU means the store shows none to EU shoppers
-    const euVisit = /^(fra|cdg|dub|arn|lhr)\d/.test(process.env.VERCEL_REGION || '')
-    if (!c.found && euVisit) return { answer: 'na', evidence: 'No cookie banner was shown to our visit from the EU (Frankfurt), so there is no banner to judge.' }
+    // scans run in an EU region (vercel.json: fra1). The region the page was captured in counts (older scans
+    // did not record it: then the region this runs in)
+    const region = typeof c.region === 'string' ? c.region : c.region === null ? '' : process.env.VERCEL_REGION || ''
+    const euVisit = /^(fra|cdg|dub|arn)\d/.test(region)
+    // a consent tool is installed but no banner showed: we may have missed it, never "no banner"
+    if (!c.found && c.tool) return { answer: 'unknown', evidence: `The store has a cookie consent tool (${c.tool}), but its banner did not show to our visit, so we could not check it.` }
+    // from the EU, no banner and no consent tool in the page code: the store shows none to EU shoppers
+    if (!c.found && euVisit) return { answer: 'na', evidence: 'No cookie banner was shown to our visit from the EU (Frankfurt), and the page loads no cookie consent tool, so there is no banner to judge.' }
     if (!c.found) return { answer: 'unknown', evidence: 'No cookie banner was shown to our visit (stores often show it only to EU visitors), so we could not check it.' }
     if (c.wall) return { answer: 'fail', evidence: 'The cookie banner blocks the whole phone screen until the shopper answers it (a cookie wall).' }
     if (c.coversPct >= 60) return { answer: 'fail', evidence: `The cookie banner covers about ${c.coversPct}% of a phone screen.` }
@@ -980,9 +991,9 @@ export const MEASURED: Record<string, Measure> = {
     const quote = (t: string) => (t ? ` ("${t.slice(0, 80)}")` : '')
     switch (a.kind) {
       case 'drawer':
-        return { answer: 'pass', evidence: `After clicking Add to cart, a cart drawer opened${quote(a.detail)}, so the shopper sees right away that it worked.` }
+        return { answer: 'pass', evidence: `After clicking Add to cart, a cart drawer opened showing the product${quote(a.detail)}, so the shopper sees right away that it worked.` }
       case 'popup':
-        return { answer: 'pass', evidence: `After clicking Add to cart, a cart notice popped up${quote(a.detail)}, so the shopper sees right away that it worked.` }
+        return { answer: 'pass', evidence: `After clicking Add to cart, a cart notice popped up for the product${quote(a.detail)}, so the shopper sees right away that it worked.` }
       case 'message':
         return { answer: 'pass', evidence: `After clicking Add to cart, the page said so${quote(a.detail)}.` }
       case 'cartPage':

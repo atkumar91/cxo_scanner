@@ -5,6 +5,7 @@
 //   - the cart view after that (drawer or cart page), desktop and mobile, for cart checkpoints
 //   - a page check first: 404s, redirects away from the product, bot walls
 import type { Page } from 'puppeteer-core'
+import { namesProduct } from './atcMatch'
 import puppeteer from 'puppeteer-core'
 import fs from 'fs'
 import os from 'os'
@@ -2123,7 +2124,36 @@ export async function readCookieBanner(page: Page) {
       const hit = document.elementFromPoint(Math.min(Math.max(r.left + r.width / 2, 1), vw - 1), y)
       return !!hit && (el === hit || el.contains(hit) || hit.contains(el))
     })
-    if (!boxes.length) return { found: false }
+    if (!boxes.length) {
+      // no banner on screen: is a consent tool installed? (then a banner exists and we may have missed it)
+      const w = window as any
+      const src = Array.from(document.scripts).map((sc) => sc.src || '').join(' ').toLowerCase()
+      const TOOLS: [string, () => boolean][] = [
+        ['OneTrust', () => !!w.OneTrust || !!w.OptanonWrapper || /otsdkstub|cookielaw\.org/.test(src)],
+        ['Cookiebot', () => !!w.Cookiebot || /cookiebot/.test(src)],
+        ['Usercentrics', () => !!w.UC_UI || !!w.usercentrics || /usercentrics/.test(src)],
+        ['Didomi', () => !!w.Didomi || /didomi/.test(src)],
+        ['iubenda', () => !!w._iub || /iubenda/.test(src)],
+        ['CookieYes', () => /cookieyes|cdn-cookieyes/.test(src)],
+        ['Axeptio', () => !!w.axeptioSDK || /axept/.test(src)],
+        ['TrustArc', () => /truste|trustarc/.test(src)],
+        ['Termly', () => /termly/.test(src)],
+        ['Klaro', () => !!w.klaro || /klaro/.test(src)],
+        ['Complianz', () => /complianz/.test(src)],
+        ['Consentmo', () => /consentmo|gdpr-legal-cookie|isenselabs/.test(src)],
+        ['Pandectes', () => /pandectes/.test(src)],
+        ['Enzuzo', () => /enzuzo/.test(src)],
+        ['Cookie Script', () => /cookie-script/.test(src)],
+      ]
+      const tool = TOOLS.find(([, has]) => { try { return has() } catch { return false } })?.[0] ?? null
+      // Shopify's own privacy banner: the store's settings say whether this visitor should see one
+      let shopifyBanner: boolean | null = null
+      try {
+        const cp = w.Shopify?.customerPrivacy
+        if (cp && typeof cp.shouldShowBanner === 'function') shopifyBanner = !!cp.shouldShowBanner()
+      } catch {}
+      return { found: false, tool: tool ?? (shopifyBanner ? 'Shopify privacy banner' : null), shopifyBanner }
+    }
     const ACCEPT = /accept|allow|agree|ok|got it|accepter|j'accepte|akkoord|akzeptieren|aceptar|accetta/
     const REJECT = /reject|decline|refuse|deny|refuser|continuer sans|necessary only|only necessary|nécessaires|weigeren|ablehnen|rechazar|rifiuta/
     const texts = (e: Element) => Array.from(e.querySelectorAll('button, a, [role="button"]')).map((b) => ((b as HTMLElement).innerText || '').trim().toLowerCase()).filter(Boolean)
@@ -3169,13 +3199,20 @@ export async function measureZoom(browser: LaunchedBrowser, url: string): Promis
       const imgs = (Array.from(document.querySelectorAll('img')) as HTMLImageElement[]).filter((i) => {
         const r = i.getBoundingClientRect()
         const st = getComputedStyle(i)
-        return r.width > 200 && r.height > 200 && r.top < innerHeight && r.bottom > 0 && st.visibility !== 'hidden' && Number(st.opacity) > 0.3 && !i.closest('header, footer')
+        if (!(r.width > 200 && r.height > 200 && r.top < innerHeight && r.bottom > 0 && st.visibility !== 'hidden' && Number(st.opacity) > 0.3 && !i.closest('header, footer'))) return false
+        // not a picture inside the zoom viewer itself (Dawn's product-media-modal, PhotoSwipe: partakefoods.com, 17 Dec)
+        if (i.closest('dialog, [role="dialog"], [aria-modal="true"], [class*="modal" i], [class*="lightbox" i], .pswp, [class*="pswp" i]')) return false
+        // on top at its centre: what the shopper would hover and click
+        const cy = Math.min(Math.max(r.top + r.height / 2, 1), innerHeight - 1)
+        const hit = document.elementFromPoint(r.left + r.width / 2, cy)
+        return !!hit && (hit === i || i.contains(hit) || hit.contains(i) || !!hit.closest('picture, a, [class*="media" i], [class*="gallery" i], [class*="zoom" i]')?.contains(i))
       })
       const big = imgs.sort((a, b) => b.getBoundingClientRect().width * b.getBoundingClientRect().height - a.getBoundingClientRect().width * a.getBoundingClientRect().height)[0]
       if (!big) return null
       big.setAttribute('data-cxo-main', '1')
       const r = big.getBoundingClientRect()
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height }
+      const key = (big.currentSrc || big.src).split('?')[0].replace(/_\d+x\d*|_\d*x\d+|-\d+x\d+(?=\.)/g, '').split('/').pop() || ''
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height, key }
     }).catch(() => null)
     let main = await findMain()
     for (let i = 0; !main && i < 6; i++) {
@@ -3199,14 +3236,32 @@ export async function measureZoom(browser: LaunchedBrowser, url: string): Promis
         if (r.width < 150 || r.height < 150 || st.visibility === 'hidden' || st.display === 'none' || Number(st.opacity) < 0.3) continue
         out.push({ key: `layer:${(el.getAttribute('class') || '').slice(0, 40)}`, w: Math.round(r.width), h: Math.round(r.height), natural: 0 })
       }
+      // the main image or one of its wrappers scaled up (hover lenses, Swiper's double-click zoom)
       const m = document.querySelector('[data-cxo-main]') as HTMLImageElement | null
-      const mt = m ? getComputedStyle(m).transform : 'none'
-      const scale = mt && mt !== 'none' ? Number((mt.match(/matrix\(([^,]+)/) || [])[1] || 1) : 1
-      return { out, scale }
-    }).catch(() => ({ out: [] as { key: string; w: number; h: number; natural: number }[], scale: 1 }))
+      let scale = 1
+      for (let n: Element | null = m, k = 0; n && k < 4; n = n.parentElement, k++) {
+        const t = getComputedStyle(n).transform
+        const v = t && t !== 'none' ? Number((t.match(/matrix\(([^,]+)/) || [])[1] || 1) : 1
+        if (v > scale) scale = v
+      }
+      // a viewer layer (dialog, modal, lightbox) now showing the same picture as the main image
+      const viewers = Array.from(document.querySelectorAll('dialog[open], [role="dialog"], [aria-modal="true"], [class*="modal" i], [class*="lightbox" i], .pswp, [class*="pswp" i], [class*="zoom" i], [class*="fancybox" i]')).filter((el) => {
+        const r = el.getBoundingClientRect()
+        const st = getComputedStyle(el)
+        return r.width > 300 && r.height > 300 && st.display !== 'none' && st.visibility !== 'hidden' && Number(st.opacity) > 0.3 && !el.contains(m)
+      })
+      const viewerImgs = viewers.flatMap((v) => (Array.from(v.querySelectorAll('img')) as HTMLImageElement[]).filter((i) => {
+        const r = i.getBoundingClientRect()
+        return r.width > 250 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth && getComputedStyle(i).visibility !== 'hidden'
+      }).map((i) => ({ key: (i.currentSrc || i.src).split('?')[0].replace(/_\d+x\d*|_\d*x\d+|-\d+x\d+(?=\.)/g, '').split('/').pop() || '', w: Math.round(i.getBoundingClientRect().width), natural: i.naturalWidth })))
+      return { out, scale, viewerImgs }
+    }).catch(() => ({ out: [] as { key: string; w: number; h: number; natural: number }[], scale: 1, viewerImgs: [] as { key: string; w: number; natural: number }[] }))
     const base = await snapshot()
     const grew = (now: Awaited<ReturnType<typeof snapshot>>) => {
       if (now.scale > 1.2) return { w: main.w * now.scale, natural: 0 }
+      // a viewer opened on the same picture (any size: a modal can be about as big as the gallery image)
+      const same = main.key ? now.viewerImgs.find((v) => v.key === main.key && !base.viewerImgs.some((b) => b.key === v.key && b.w === v.w)) : undefined
+      if (same) return { w: same.w, natural: same.natural }
       // a new layer, or an image now shown much larger than the main image was
       const bigger = now.out.filter((o) => o.w * o.h > main.w * main.h * 1.3 && !base.out.some((b) => b.key === o.key && b.w === o.w))
       return bigger.sort((a, b) => b.w * b.h - a.w * a.h)[0] || null
@@ -3220,10 +3275,20 @@ export async function measureZoom(browser: LaunchedBrowser, url: string): Promis
     // 2) click the image: a lightbox or a zoomed view
     const urlBefore = page.url()
     await page.mouse.click(main.x, main.y)
-    await new Promise((r) => setTimeout(r, 1800))
-    if (page.url().split('#')[0] !== urlBefore.split('#')[0]) return { zoom: 'unclear' as const, detail: 'clicking the image opened another page' }
-    hit = grew(await snapshot())
+    // viewers fade or slide in: look for up to 4 s
+    for (let i = 0; i < 10 && !hit; i++) {
+      await new Promise((r) => setTimeout(r, 400))
+      if (page.url().split('#')[0] !== urlBefore.split('#')[0]) return { zoom: 'unclear' as const, detail: 'clicking the image opened another page' }
+      hit = grew(await snapshot())
+    }
     if (hit) return { zoom: 'lightbox' as const, shownPx: Math.round(hit.w), filePx: hit.natural || undefined, detail: 'clicking the image opens a larger view' }
+    // 2b) double-click: galleries that zoom in place (Swiper's zoom, livemomentous.com, 17 Dec)
+    await page.keyboard.press('Escape').catch(() => {})
+    await page.mouse.click(main.x, main.y, { clickCount: 2 }).catch(() => {})
+    await new Promise((r) => setTimeout(r, 900))
+    if (page.url().split('#')[0] !== urlBefore.split('#')[0]) return { zoom: 'unclear' as const, detail: 'double-clicking the image opened another page' }
+    hit = grew(await snapshot())
+    if (hit) return { zoom: 'lightbox' as const, shownPx: Math.round(hit.w), filePx: hit.natural || undefined, detail: 'double-clicking the image zooms in' }
     // 3) a zoom / enlarge button near the gallery
     const btn = await page.evaluate(() => {
       const b = (Array.from(document.querySelectorAll('button, a, [role="button"]')) as HTMLElement[]).find((el) => {
@@ -3359,6 +3424,8 @@ export type AddToCartFeedback = {
   kind: 'drawer' | 'popup' | 'message' | 'cartPage' | 'countOnly' | 'nothing' | 'unclear'
   /** The store's own cart count went up (Shopify /cart.js); null when it cannot be read. */
   added: boolean | null
+  /** The store's cart (Shopify /cart.js) holds this very product after the click; null when it cannot be read. */
+  inCart?: boolean | null
   /** What we saw, in a few words (the new text, the URL, or why it is unclear). */
   detail: string
   ms: number
@@ -3419,6 +3486,31 @@ export async function addToCartFeedback(
       }).catch(() => null)
     const headerText = () =>
       page.evaluate(() => Array.from(document.querySelectorAll('header, [class*="header" i]')).map((h) => (h as HTMLElement).innerText).join(' ').replace(/\s+/g, ' ').slice(0, 3000)).catch(() => '')
+    // the product on this page (Shopify's /products/<handle>.js), to find it in the cart and in the drawer
+    const product = await page.evaluate(async () => {
+      try {
+        const path = location.pathname.replace(/\/$/, '')
+        const r = await fetch(`${path}.js`, { headers: { Accept: 'application/json' } })
+        if (r.ok) { const p = await r.json(); return { id: p.id as number, handle: p.handle as string, titles: [String(p.title || '')] } }
+      } catch {}
+      // headless storefronts: the heading, og:title and the tab title, each without the " | Store name" tail
+      const raw = [document.querySelector('h1')?.textContent, document.querySelector('meta[property="og:title"]')?.getAttribute('content'), document.title]
+      const titles = raw.map((t) => (t || '').split(/\s[|–—]\s/)[0].replace(/\s+/g, ' ').trim()).filter(Boolean)
+      return { id: null as number | null, handle: (location.pathname.match(/\/products\/([^/?#]+)/) || [])[1] || '', titles }
+    }).catch(() => ({ id: null as number | null, handle: '', titles: [] as string[] }))
+    // does the store's cart hold this product? null when the cart cannot be read (headless storefronts)
+    const cartHasProduct = () =>
+      page.evaluate(async (pr: { id: number | null; handle: string }) => {
+        try {
+          const root = ((window as any).Shopify?.routes?.root as string | undefined) || '/'
+          const r = await fetch(`${root.replace(/\/?$/, '/')}cart.js`, { headers: { Accept: 'application/json' } })
+          if (!r.ok) return null
+          const items = ((await r.json()).items || []) as { product_id?: number; handle?: string }[]
+          return items.some((i) => (pr.id && i.product_id === pr.id) || (pr.handle && i.handle === pr.handle))
+        } catch {
+          return null
+        }
+      }, { id: product.id, handle: product.handle }).catch(() => null)
     const before = await cartCount()
     const headerBefore = await headerText()
     const urlBefore = page.url()
@@ -3487,6 +3579,7 @@ export async function addToCartFeedback(
               if (!cartish(el) && !ADDED.test((el as HTMLElement).innerText || '')) continue
               // a tall panel is a drawer; a small box is a notice
               a.panel = { kind: r.height > innerHeight * 0.6 ? 'drawer' : 'popup', text: ((el as HTMLElement).innerText || '').replace(/\s+/g, ' ').trim().slice(0, 120) }
+              ;(window as unknown as { __cxoAtcEl?: Element }).__cxoAtcEl = el
               break
             }
           }
@@ -3535,27 +3628,48 @@ export async function addToCartFeedback(
     const seen = await page.evaluate(() => (window as any).__cxoAtc as { panel?: { kind: string; text: string }; message?: string; overlay?: { share: number; cart: boolean } } | undefined).catch(() => undefined)
     const after = await cartCount()
     const added = typeof before === 'number' && typeof after === 'number' ? after > before : null
+    const inCart = await cartHasProduct()
+    // the panel's text now, after it finished filling (the first frame of a drawer can still say "empty"),
+    // and whether it is a real cart panel (checkout or cart link) rather than a menu or a size guide
+    const panelNow = await page.evaluate(() => {
+      const el = (window as unknown as { __cxoAtcEl?: Element }).__cxoAtcEl
+      if (!el || !el.isConnected) return null
+      return {
+        text: ((el as HTMLElement).innerText || '').replace(/\s+/g, ' ').trim().slice(0, 600),
+        cartLink: !!el.querySelector('a[href*="/checkout"], [name="checkout"], a[href$="/cart"], a[href*="/cart?"], form[action*="/cart"]'),
+      }
+    }).catch(() => null)
     if (opts.screenshot && !tile) {
       const b64 = await page.screenshot({ type: 'jpeg', quality: JPEG_QUALITY, encoding: 'base64' }).catch(() => null)
       if (b64) tile = { label: 'desktop, a few seconds after clicking Add to cart', dataUrl: `data:image/jpeg;base64,${b64}` }
     }
     if (process.env.SCANV2_DEBUG) console.log('[atc]', url, JSON.stringify({ click: res.note, before, after, seen, path: pathAfter }))
-    const done = (kind: AddToCartFeedback['kind'], detail: string) => ({ kind, added, detail, ms: Date.now() - t0, tile })
+    const done = (kind: AddToCartFeedback['kind'], detail: string) => ({ kind, added, inCart, detail, ms: Date.now() - t0, tile })
+    // the item really went in: the cart holds this product (or, when the cart cannot list items, its count went up)
+    const confirmed = inCart === true || (inCart === null && added === true)
     // the store took the shopper to the cart or straight to checkout
     if (urlAfter !== urlBefore && /\/(cart|checkouts?)(\/|$)/.test(pathAfter)) return done('cartPage', `went to ${pathAfter}`)
     const emptyCart = (t: string) => /cart is empty|bag is empty|basket is empty|empty cart|panier est vide|warenkorb ist leer|winkelwagen is leeg|carrito está vacío|\b(cart|bag|basket)\s*\(0\)/i.test(t)
-    if (seen?.panel && !(emptyCart(seen.panel.text) && added !== true)) return done(seen.panel.kind === 'drawer' ? 'drawer' : 'popup', seen.panel.text)
-    if (seen?.panel) return unclear(`a cart drawer opened but says the cart is empty ("${seen.panel.text.slice(0, 60)}")`)
-    if (seen?.overlay?.cart) return done('drawer', `a cart panel covering ${Math.round(seen.overlay.share * 100)}% of the window`)
-    if (seen?.message) return done('message', seen.message)
-    if (/drawer opened/.test(res.note)) return done('drawer', 'a cart panel with a checkout button')
+    if (seen?.panel) {
+      const text = panelNow?.text || seen.panel.text
+      // a drawer that still says the cart is empty, or a cart that does not hold the product: not proof it worked
+      if (emptyCart(text)) return unclear(`a panel opened but says the cart is empty ("${text.slice(0, 60)}")`)
+      if (inCart === false) return unclear(`a panel opened, but the store's cart does not hold this product ("${text.slice(0, 60)}")`)
+      // the panel names the product, or it is a cart panel (checkout or cart link) and the cart holds the product
+      const saysAdded = /\b(added|ajouté|ajoutée|toegevoegd|hinzugefügt|añadido|aggiunto|adicionado|dodano|lagt till|tilføjet|lagt til)\b/i.test(text)
+      if (product.titles.some((t) => namesProduct(text, t)) || (confirmed && (panelNow?.cartLink || saysAdded))) return done(seen.panel.kind === 'drawer' ? 'drawer' : 'popup', text)
+      return unclear(`a panel opened but does not show the product or a cart ("${text.slice(0, 60)}")`)
+    }
+    if (seen?.overlay?.cart && confirmed) return done('drawer', `a cart panel covering ${Math.round(seen.overlay.share * 100)}% of the window, and the cart holds the product`)
+    if (seen?.message && confirmed) return done('message', seen.message)
+    if (/drawer opened/.test(res.note) && confirmed) return done('drawer', 'a cart panel with a checkout button, and the cart holds the product')
     // something large appeared that we cannot read as a cart: never a fail
     // the store's cart confirms the item went in, and a large panel slid over the page at that moment: that is the feedback
-    if (seen?.overlay && (added === true || res.ok)) return done('drawer', `a panel covering ${Math.round(seen.overlay.share * 100)}% of the window opened as the item went in`)
+    if (seen?.overlay && confirmed) return done('drawer', `a panel covering ${Math.round(seen.overlay.share * 100)}% of the window opened as the item went in`)
     if (seen?.overlay) return unclear(`a layer covering ${Math.round(seen.overlay.share * 100)}% of the window appeared, not recognisable as a cart`)
-    if (!res.ok && added !== true) return unclear(`could not add the item: ${res.note}`)
-    // nothing seen: only a failure when the store's own cart confirms the item really went in
-    if (added !== true) return unclear(`no feedback seen, and the cart could not confirm the item (${res.note})`)
+    if (!res.ok && !confirmed) return unclear(`could not add the item: ${res.note}`)
+    // nothing (or nothing confirmed) seen: only a failure when the store's own cart confirms the item really went in
+    if (!confirmed) return unclear(`the cart could not confirm the product went in (${res.note})`)
     const headerAfter = await headerText()
     return headerAfter && headerAfter !== headerBefore ? done('countOnly', 'only the header changed') : done('nothing', 'the item was added, nothing on screen changed')
   }
@@ -4183,7 +4297,8 @@ export async function measureSearch(browser: LaunchedBrowser, url: string, pick:
  */
 export type SearchSuggest = {
   letters: string
-  opened: 'field' | 'button' | null
+  /** field: already on screen; button: opened from the header; page: typed on the store's /search page (no header search could be opened) */
+  opened: 'field' | 'button' | 'page' | null
   typed: boolean
   wall: boolean
   products: number
@@ -4222,7 +4337,17 @@ export async function measureSuggest(browser: LaunchedBrowser, url: string, word
           const root = (((window as any).Shopify?.routes?.root as string | undefined) || '/').replace(/\/?$/, '/')
           const r = await fetch(`${root}products.json?limit=1`).catch(() => null)
           const p = r && r.ok ? ((await r.json()).products || [])[0] : null
-          return p ? String(p.title || '') : ''
+          if (p?.title) return String(p.title)
+          // no product list (headless stores, products.json turned off): on a product page its own name,
+          // else a product link's text on the page (bellroy.com, brightland.co, 17 Dec)
+          if (/\/products\//.test(location.pathname)) {
+            const h1 = (document.querySelector('h1')?.textContent || '').trim()
+            if (h1) return h1
+          }
+          const link = Array.from(document.querySelectorAll('main a[href*="/products/"], a[href*="/products/"]'))
+            .map((a) => ((a as HTMLElement).innerText || '').trim())
+            .find((t) => /[\p{L}]{3,}/u.test(t) && t.length < 80)
+          return link || ''
         })
         .catch(() => '')
     }
@@ -4316,7 +4441,10 @@ export async function measureSuggest(browser: LaunchedBrowser, url: string, word
         const hit = cands.find((el) => {
           const r = el.getBoundingClientRect()
           if (!(r.width > 0 && r.height > 0) || !top(el)) return false
-          const label = `${el.getAttribute('aria-label') || ''} ${el.getAttribute('title') || ''} ${el.className} ${el.id} ${(el as HTMLAnchorElement).getAttribute?.('href') || ''} ${el.innerText || ''}`
+          // icon-only buttons: the icon's title, its sprite link (#icon-search) or its class name say "search"
+          const svg = el.querySelector('svg')
+          const icon = svg ? `${svg.querySelector('title')?.textContent || ''} ${svg.querySelector('use')?.getAttribute('href') || svg.querySelector('use')?.getAttribute('xlink:href') || ''} ${svg.getAttribute('class') || ''} ${svg.getAttribute('aria-label') || ''}` : ''
+          const label = `${el.getAttribute('aria-label') || ''} ${el.getAttribute('title') || ''} ${el.className} ${el.id} ${(el as HTMLAnchorElement).getAttribute?.('href') || ''} ${el.innerText || ''} ${icon} ${el.getAttribute('data-action') || ''} ${el.getAttribute('aria-controls') || ''}`
           return re.test(label) && !/close|fermer|sluiten/i.test(label)
         })
         if (!hit) return false
@@ -4328,14 +4456,32 @@ export async function measureSuggest(browser: LaunchedBrowser, url: string, word
         await new Promise((r) => setTimeout(r, 900))
         // a search link may have gone to the search page: that page's own field is fine to type in
         await page.waitForNetworkIdle({ idleTime: 400, timeout: 2500 }).catch(() => {})
-        if (await findField()) opened = 'button'
-        else if (process.env.SCANV2_DEBUG)
+        // a search drawer that slides or fades in: look again for a few seconds before giving up
+        for (let i = 0; i < 10 && !opened; i++) {
+          if (await findField()) opened = 'button'
+          else await new Promise((r) => setTimeout(r, 350))
+        }
+        if (!opened && process.env.SCANV2_DEBUG)
           debug('fields after click', await page.evaluate(() => Array.from(document.querySelectorAll('input')).filter((i) => i.type === 'search' || i.name === 'q').map((i) => {
             const r = i.getBoundingClientRect()
             const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
             return { top: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), vis: getComputedStyle(i).visibility, hit: hit ? `${hit.tagName}.${String(hit.className).slice(0, 30)}` : null }
           })).catch(() => null))
       }
+    }
+    // no header search could be opened (an icon we cannot recognise, a drawer that never shows): the store's
+    // own search page has the same search box (and on Shopify themes the same predictive search)
+    if (!opened) {
+      const origin = new URL(page.url()).origin
+      const root = await page.evaluate(() => (((window as any).Shopify?.routes?.root as string | undefined) || '/').replace(/\/?$/, '/')).catch(() => '/')
+      const res = await page.goto(`${origin}${root}search`, { waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => null)
+      if (res && res.status() < 400) {
+        await page.waitForNetworkIdle({ idleTime: 500, timeout: 4000 }).catch(() => {})
+        await cleanPage(page).catch(() => {})
+        await liftPopupHiding(page)
+        if (await findField()) opened = 'page'
+      }
+      debug('search page fallback', { status: res?.status() ?? null, opened })
     }
     if (!opened) return out({ letters, detail: 'no search box found' })
 
@@ -4429,9 +4575,12 @@ export async function measureSuggest(browser: LaunchedBrowser, url: string, word
     return out({ letters, opened, typed, ...last, afterMs, detail: last.products ? 'product suggestions' : last.textItems ? 'text suggestions' : last.panel ? 'a new layer we could not read' : 'nothing appeared' })
   }
   try {
-    return await Promise.race([run(), new Promise<null>((r) => setTimeout(() => r(null), 20000))])
-  } catch {
-    return null
+    // a time-out or a crash is recorded as such, never as "did not run" (rothys.com, tenthousand.cc, 17 Dec)
+    const p = run()
+    p.catch(() => {})
+    return await Promise.race([p, new Promise<SearchSuggest>((r) => setTimeout(() => r(out({ detail: 'took too long' })), 26000))])
+  } catch (e) {
+    return out({ detail: `failed (${String((e as Error)?.message || e).slice(0, 60)})` })
   } finally {
     await Promise.race([ctx.close().catch(() => {}), new Promise((r) => setTimeout(r, 3000))])
   }
@@ -5296,6 +5445,8 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
             bannerShot = fresh.shot
           }
         }
+        // where this visit came from (Vercel region, e.g. fra1): the rule needs it, not the region it is judged in
+        if (cookieBanner) (cookieBanner as Record<string, unknown>).region = process.env.VERCEL_REGION || null
         const popup = await readPopup(mobile).catch(() => null)
         await cleanPage(mobile)
         await scrollForLazyContent(mobile)
@@ -5616,6 +5767,7 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
     if (atcP) {
       const { tile: _tile, ...atc } = await atcP
       ;(facts as Record<string, unknown>).addToCartFeedback = atc
+      if (process.env.SCANV2_DEBUG) console.log('[atc result]', finalUrl, JSON.stringify({ kind: (atc as AddToCartFeedback).kind, added: (atc as AddToCartFeedback).added, inCart: (atc as AddToCartFeedback).inCart, detail: (atc as AddToCartFeedback).detail }))
       if (process.env.SCANV2_DEBUG) console.log('[atc feedback]', JSON.stringify(atc))
     }
     if (remoteP) {
