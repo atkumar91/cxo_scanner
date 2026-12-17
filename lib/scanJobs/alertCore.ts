@@ -2,6 +2,31 @@
 // Pure: no imports, so node --test can load it directly (tests/alert.test.mjs). Wired up in ./alert.ts.
 
 export const ALERT_TO = 'info@cxo.studio'
+/** Where alerts from staging, branch previews and laptops go, so test failures never reach info@cxo.studio. */
+export const TEST_ALERT_TO = 'forte.test.only@gmail.com'
+
+type Env = Record<string, string | undefined>
+
+/** The live site (Vercel production) alerts info@cxo.studio; everything else alerts the test inbox.
+ *  ALERT_TO, when set for an environment in Vercel (or .env.local), wins. */
+export function alertTo(env: Env = process.env): string {
+  if (env.ALERT_TO) return env.ALERT_TO
+  return env.VERCEL_ENV === 'production' ? ALERT_TO : TEST_ALERT_TO
+}
+
+/** Where a non-production alert came from, for its subject ("staging", "preview <branch>", "local"); null when live. */
+export function envLabel(env: Env = process.env): string | null {
+  if (env.VERCEL_ENV === 'production') return null
+  if (!env.VERCEL_ENV) return 'local'
+  const branch = env.VERCEL_GIT_COMMIT_REF || ''
+  return branch === 'staging' ? 'staging' : `preview${branch ? ` ${branch}` : ''}`
+}
+
+/** A subject marked with where it came from: "[TEST: staging] Scan failed · …"; unchanged when live. */
+export function tagSubject(subject: string, env: Env = process.env): string {
+  const where = envLabel(env)
+  return where ? `[TEST: ${where}] ${subject.replace(/^\[TEST\] /, '')}` : subject
+}
 const SITE = 'https://cxo.studio'
 
 export type AlertJob = {
@@ -113,7 +138,7 @@ export function makeAlerter(deps: AlertDeps) {
     try {
       if (!(await deps.markAlerted(job.id))) return false // already alerted
       const mail = alertEmail(job, input, deps.now())
-      const res = await deps.send({ to: ALERT_TO, replyTo: job.email || undefined, ...mail })
+      const res = await deps.send({ to: alertTo(), replyTo: job.email || undefined, ...mail, subject: tagSubject(mail.subject) })
       if (!res.sent) deps.log(`[alert] not sent for ${job.scan_id}: ${res.error || 'unknown'}`)
       return res.sent
     } catch (e) {

@@ -4,6 +4,7 @@ import { reportEligibility } from '@/lib/fullReport/eligible'
 import { buildResultsEmail } from '@/lib/email/resultsEmail'
 import { detectPageTypeFromUrl } from '@/lib/conversionCheckpoints/pageType'
 import { sendEmail } from '@/lib/email/send'
+import { alertTo, tagSubject } from './alertCore'
 import { estimate, eur, shortMoney } from '@/lib/estimate'
 import { PAID_REPORT_PUBLIC } from '@/lib/paidReport'
 import { isQualified, lowCoverage, scoreOf, type ScanResult } from '@/lib/report'
@@ -67,8 +68,9 @@ export async function alertLowCoverage(job: ScanJob, snap: ScanSnapshot): Promis
   const rows = (snap.results || []) as { status?: string }[]
   const esc = (x: string) => x.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
   const r = await sendEmail({
-    to: 'info@cxo.studio',
-    subject: `Scan problem: ${rows.filter((x) => x.status === 'unknown').length}/${rows.length} checks could not run (${snap.scanUrl || job.url})`,
+    // the live site tells info@cxo.studio; staging, previews and laptops tell the test inbox
+    to: alertTo(),
+    subject: tagSubject(`Scan problem: ${rows.filter((x) => x.status === 'unknown').length}/${rows.length} checks could not run (${snap.scanUrl || job.url})`),
     html: `<p>The scan for ${esc(job.email)} on ${esc(snap.scanUrl || job.url)} could not run most checks, so no results email was sent to the lead. Check the Vercel logs for /api/scan (model errors), fix, and run it again.</p>`,
     text: `The scan for ${job.email} on ${snap.scanUrl || job.url} could not run most checks, so no results email was sent. Check the Vercel logs for /api/scan, fix, and run it again.`,
   }).catch(() => ({ sent: false }))

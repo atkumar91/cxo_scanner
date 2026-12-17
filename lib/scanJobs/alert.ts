@@ -5,7 +5,7 @@ import { claimWatchdogAlert, failJob, markAlerted, type ScanJob } from './store'
 import type { JobStep } from './steps'
 import { makeAlerter } from './alertCore'
 
-export { ALERT_TO } from './alertCore'
+export { ALERT_TO, alertTo, tagSubject } from './alertCore'
 
 const alerter = makeAlerter({
   markAlerted,

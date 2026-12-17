@@ -16,7 +16,7 @@ import { areaOf, type ReportArea } from './areas'
 import { previews, selfOrigin } from '@/lib/scanJobs/runServer'
 import { resultsEmailFor } from '@/lib/scanJobs/finish'
 import { sendEmail } from '@/lib/email/send'
-import { ALERT_TO, failAndAlert } from '@/lib/scanJobs/alert'
+import { alertTo, tagSubject, failAndAlert } from '@/lib/scanJobs/alert'
 import { isTestAlert } from '@/lib/scanJobs/alertCore'
 import { firstLinkedProduct, pickReportPages, type ReportPageKey } from './pages'
 import type { CaptureGap } from '@/lib/scanV2/captureGaps'
@@ -282,7 +282,8 @@ async function reportProblems(pages: ScanJob[]): Promise<string[]> {
 
 /** Email info@cxo.studio about a report that finished but needs a human look (failures: failAndAlert). */
 async function alertTeam(parent: ScanJob, problems: string[]): Promise<void> {
-  const to = ALERT_TO
+  // the live site alerts info@cxo.studio; staging, previews and laptops alert the test inbox
+  const to = alertTo()
   const paid = /^report_cs_live_/.test(parent.scan_id) ? 'PAID' : /^report_cs_test_/.test(parent.scan_id) ? 'sandbox order' : 'test report'
   let store = parent.url
   try { store = new URL(/^https?:/i.test(store) ? store : `https://${store}`).hostname.replace(/^www\./, '') } catch { /* keep */ }
@@ -290,7 +291,7 @@ async function alertTeam(parent: ScanJob, problems: string[]): Promise<void> {
   const esc = (x: string) => x.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
   const res = await sendEmail({
     to, replyTo: parent.email,
-    subject: `${isTestAlert(parent) ? '[TEST] ' : ''}Report needs a look · ${store} · ${paid}`,
+    subject: tagSubject(`${isTestAlert(parent) ? '[TEST] ' : ''}Report needs a look · ${store} · ${paid}`),
     text: [`${store} (${paid}) needs a human look:`, '', ...problems.map((p) => `- ${p}`), '', `Report: ${link}`, 'Reply to this email to write to the buyer.'].join('\n'),
     html: `<p><b>${esc(store)}</b> (${esc(paid)}) needs a human look:</p><ul>${problems.map((p) => `<li>${esc(p)}</li>`).join('')}</ul><p><a href="${esc(link)}">Open the report</a><br>Reply to this email to write to the buyer.</p>`,
   }).catch((e) => ({ sent: false, error: String(e) }))
