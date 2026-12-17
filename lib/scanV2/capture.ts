@@ -3421,7 +3421,7 @@ export async function addToCartFeedback(
             if (share >= 0.15 && (!a.overlay || share > a.overlay.share)) a.overlay = { share, cart: cartish(l) }
           }
         } catch {}
-        if (Date.now() - started < 12000) setTimeout(tick, 200)
+        if (Date.now() - started < 20000) setTimeout(tick, 200)
       }
       tick()
     })
@@ -3439,6 +3439,13 @@ export async function addToCartFeedback(
     }
     await clickP
     const res = clicked as unknown as { ok: boolean; note: string }
+    // the store confirmed the add but nothing showed yet (slow drawers, as on martinecosmetics.com): keep watching a little
+    if (res.ok) {
+      for (let i = 0; i < 12; i++) {
+        if (await seenNow()) break
+        await new Promise((r) => setTimeout(r, 500))
+      }
+    }
     const urlAfter = page.url()
     const pathAfter = (() => { try { return new URL(urlAfter).pathname } catch { return '' } })()
     const seen = await page.evaluate(() => (window as any).__cxoAtc as { panel?: { kind: string; text: string }; message?: string; overlay?: { share: number; cart: boolean } } | undefined).catch(() => undefined)
@@ -3478,7 +3485,7 @@ export async function addToCartFeedback(
     }
   }
   try {
-    const first = await attempt(36000)
+    const first = await attempt(45000)
     // a browser error ("Connection closed", "detached Frame", a click that failed): once more in a fresh window
     if (first.kind !== 'unclear' || !/^failed|click failed|detached|Target closed|Connection closed/i.test(first.detail) || (Date.now() - t0 > 20000 && b.connected)) return first
     const c0 = ctx as { close: () => Promise<void> } | null
