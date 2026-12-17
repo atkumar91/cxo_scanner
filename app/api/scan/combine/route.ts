@@ -56,6 +56,20 @@ export async function POST(request: NextRequest) {
       return true
     })
     
+    // #6 (search results look like a category page) = #6b and #6c: batches can judge them apart, so when #6
+    // came back "could not check", take the merged answers of the two (as lib/scanV2 does within one batch)
+    const byRule = new Map(uniqueResults.map((r) => [r.ruleId, r]))
+    const s6 = byRule.get('recWctdeyEyTRSFcU'), cards = byRule.get('recabn64gTwNLfVr6'), controls = byRule.get('recUUD0aehm1xJOs6')
+    if (s6 && s6.status === 'unknown' && cards?.status && cards.status !== 'unknown') {
+      const low = (t: string) => t.charAt(0).toLowerCase() + t.slice(1)
+      const set = (status: 'pass' | 'fail' | 'na', reason: string) => Object.assign(s6, { status, passed: status !== 'fail', reason })
+      if (cards.status === 'na') set('na', cards.reason)
+      else if (cards.status === 'fail') set('fail', `The search results do not look like a category page: ${low(cards.reason)}`)
+      else if (controls?.status === 'fail') set('fail', `Search results show product cards, but: ${low(controls.reason)}`)
+      else if (controls?.status === 'pass') set('pass', `${cards.reason} ${controls.reason}`)
+      else if (controls?.status === 'na') set('pass', cards.reason)
+    }
+
     // Simply return the combined results (deduplicated)
     // This endpoint exists to fix Vercel 60-second timeout by ensuring
     // all batch results are combined in a final request

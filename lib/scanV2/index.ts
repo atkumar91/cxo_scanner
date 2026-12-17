@@ -213,6 +213,7 @@ export async function judgeEvidence(ev: Evidence, rules: Rule[], apiKey: string,
   // definitions the model keeps breaking (threshold read as a shipping cost, generic header entries, cart read as the buy box)
   // where the evidence sits must match Airtable "Seen in": the same rule for every checkpoint
   applySeenIn(rules, byId, verdicts)
+  deriveSearchPage(rules, byId)
   if (opts.guards !== false) applyGuards(rules, byId, typeof ev.facts?.catalogSize === 'number' ? ev.facts.catalogSize : undefined)
   // a device that was not captured: its own checkpoints cannot be judged (the model otherwise borrows the other device)
   for (const [dev, tiles] of [['Mobile only', ev.mobileTiles], ['Desktop only', ev.desktopTiles]] as const)
@@ -311,4 +312,23 @@ function applySeenIn(rules: Rule[], byId: Map<string, { answer: string; evidence
     if (seen.some(ok)) continue
     byId.set(r.id, { answer: 'fail', evidence: `This is only on the ${seen.join(' and ').toLowerCase()}, not where it counts (${allowed.join(', ').toLowerCase()}).`, seen, by: 'Seen in' } as any)
   }
+}
+
+/**
+ * #6 "search results look like a category page" is #6b (product cards) and #6c (filter and sort) together.
+ * Its measured rule only uses the code's own measurements; when the model answered #6b or #6c, take the
+ * final answers of the two, so #6 is not left "could not check" next to two answered checkpoints.
+ */
+function deriveSearchPage(rules: Rule[], byId: Map<string, Answer & { coveredByShopify?: boolean }>) {
+  const S6 = 'recWctdeyEyTRSFcU', S6B = 'recabn64gTwNLfVr6', S6C = 'recUUD0aehm1xJOs6'
+  const cur = byId.get(S6)
+  if (!rules.some((r) => r.id === S6) || (cur && cur.answer !== 'unknown')) return
+  const cards = byId.get(S6B), controls = byId.get(S6C)
+  if (!cards || cards.answer === 'unknown') return
+  const low = (t: string) => t.charAt(0).toLowerCase() + t.slice(1)
+  if (cards.answer === 'na') return void byId.set(S6, { answer: 'na', evidence: cards.evidence })
+  if (cards.answer === 'fail') return void byId.set(S6, { answer: 'fail', evidence: `The search results do not look like a category page: ${low(cards.evidence)}` })
+  if (!controls || controls.answer === 'unknown') return
+  if (controls.answer === 'fail') return void byId.set(S6, { answer: 'fail', evidence: `Search results show product cards, but: ${low(controls.evidence)}` })
+  byId.set(S6, { answer: 'pass', evidence: controls.answer === 'pass' ? `${cards.evidence} ${controls.evidence}` : cards.evidence })
 }
