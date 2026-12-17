@@ -58,12 +58,12 @@
   "decisions": [
    {
     "answer": "pass",
-    "at": "2026-12-15T07:28:33.811Z",
+    "at": "2026-12-17T06:07:43.990Z",
     "scan": "af205744-aaba-4e34-90ea-078f98ac38cb",
     "scanner": "fail",
     "second": "",
     "url": "https://www.beardbrand.com/products/bold-fortune-aluminum-free-deodorant",
-    "why": "TEST decision (QA of looks-wrong-flags)",
+    "why": "QA TEST of flag decisions, undone, ignore",
     "winner": "you",
     "you": "pass"
    }
@@ -71,7 +71,7 @@
   "notes": [
    {
     "at": "2026-12-15T07:21:38.562Z",
-    "note": "TEST decision (QA of looks-wrong-flags)",
+    "note": "QA TEST of flag decisions, undone, ignore",
     "url": "https://www.beardbrand.com/products/bold-fortune-aluminum-free-deodorant"
    },
    {
@@ -584,8 +584,25 @@
   ]
  },
  "recUSgWqCEq0anlm2": {
-  "decisions": [],
+  "decisions": [
+   {
+    "answer": "pass",
+    "at": "2026-12-17T06:19:30.066Z",
+    "scan": "7d8d6c5a-427e-4c27-85ef-33adf0b983ff",
+    "scanner": "fail",
+    "second": "",
+    "url": "https://drinkolipop.com/",
+    "why": "QA TEST of flag decisions, undone, ignore",
+    "winner": "you",
+    "you": "pass"
+   }
+  ],
   "notes": [
+   {
+    "at": "2026-12-17T03:23:36.013Z",
+    "note": "QA TEST of flag decisions, undone, ignore",
+    "url": "https://drinkolipop.com/"
+   },
    {
     "at": "2026-11-09T06:40:55.580Z",
     "note": "I do agree with your justification saying that the product cards in the bestsellers sections display star ratings and the number of reviews. However, these are not general customer reviews for the full store. These are product reviews. I would expect, from a homepage perspective, to have sections with customer reviews for the whole store. What do you think?",

@@ -54,6 +54,8 @@ Add a section with 3 or more real customer reviews, each with a name and stars.
 
 ## Lessons
 
+- 2026-12-17 · https://drinkolipop.com/ · you right, answer pass: QA TEST of flag decisions, undone, ignore
+- 2026-12-17 · https://drinkolipop.com/ · note: QA TEST of flag decisions, undone, ignore
 - 2026-11-09 · https://www.livemomentous.com/ · note: I do agree with your justification saying that the product cards in the bestsellers sections display star ratings and the number of reviews. However, these are not general customer reviews for the full store. These are product reviews. I would expect, from a homepage perspective, to have sections with customer reviews for the whole store. What do you think?
 - 2026-11-09 · https://nomadgoods.com/ · note: Here in the screenshots, I do not see any reviews on the homepage: not a trust score, not a testimonial, nothing. Just maybe a quote from the founder of the brand itself, which is definitely not enough.
 - 2026-11-08 · https://www.tiptoe.fr/fr-fr · note: I agree with you. But don't you think that the purpose of this checkpoint is to have customer reviews a bit more prominently present? On mobile btw its not present but only on desktop. Maybe we should start thinking a bit about how to approach this when its displayed on one device but not the other.

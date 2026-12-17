@@ -62,6 +62,6 @@ Add one gallery image with 3 or 4 callouts (arrows or labels) on the product's k
 
 ## Lessons
 
-- 2026-12-15 · https://www.beardbrand.com/products/bold-fortune-aluminum-free-deodorant · you right, answer pass: TEST decision (QA of looks-wrong-flags)
-- 2026-12-15 · https://www.beardbrand.com/products/bold-fortune-aluminum-free-deodorant · note: TEST decision (QA of looks-wrong-flags)
+- 2026-12-17 · https://www.beardbrand.com/products/bold-fortune-aluminum-free-deodorant · you right, answer pass: QA TEST of flag decisions, undone, ignore
+- 2026-12-15 · https://www.beardbrand.com/products/bold-fortune-aluminum-free-deodorant · note: QA TEST of flag decisions, undone, ignore
 - 2026-11-09 · https://www.colourpop.com/products/me-again-lippie-pencil · note: image 5 here is showing features or benefits
