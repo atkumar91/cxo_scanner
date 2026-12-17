@@ -643,7 +643,6 @@ async function pageSpeed(url: string) {
   }
 }
 
-/** Accept cookie banners (multilingual), close popups, unroll inner scroll wrappers. */
 /** Cookie banners only: hidden, never clicked. Used by cleanPage, and alone in checkout (no clicks there). */
 async function hideCookieBanners(page: Page) {
   // consent bars with no recognised app or button (drsquatch.com: 'Our website uses tracking technologies'):
@@ -666,6 +665,7 @@ async function hideCookieBanners(page: Page) {
     .catch(() => {})
 }
 
+/** Accept cookie banners (multilingual), close popups, unroll inner scroll wrappers. */
 export async function cleanPage(page: Page, opts: { unroll?: boolean } = {}) {
   const unroll = opts.unroll !== false
   await page
@@ -1508,6 +1508,14 @@ async function confirmAge(page: Page) {
       .evaluate((di: number, bi: number) => {
         const d = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"], dialog, [aria-modal="true"], [data-cxo-hidden], [class*="age-gate" i], [class*="agegate" i], [class*="age-verif" i], [id*="age-gate" i], [id*="agegate" i], [id*="age-verif" i]'))[di]
         const b = d && Array.from(d.querySelectorAll<HTMLElement>('button, a, [role="button"], input[type="submit"]'))[bi]
+        // a "yes" link that opens another page would take the scan off the page it is capturing: skip it
+        if (b instanceof HTMLAnchorElement) {
+          const href = b.getAttribute('href') || ''
+          if (href && !/^(#|javascript:)/i.test(href)) {
+            const to = new URL(b.href, location.href)
+            if (to.origin !== location.origin || to.pathname !== location.pathname) return
+          }
+        }
         b?.click()
       }, i, k)
       .catch(() => {})
@@ -3713,7 +3721,9 @@ async function fillPersonalisation(page: Page) {
     const d = await f
       .evaluate((e) => {
         const r = e.getBoundingClientRect()
-        return { name: e.getAttribute('name'), type: e.getAttribute('type'), autocomplete: e.getAttribute('autocomplete'), tag: e.tagName.toLowerCase(), empty: !(e as HTMLInputElement).value, visible: r.width > 0 && r.height > 0 }
+        const id = e.getAttribute('id')
+        const lab = (id && document.querySelector(`label[for="${CSS.escape(id)}"]`)) || e.closest('label')
+        return { name: e.getAttribute('name'), type: e.getAttribute('type'), autocomplete: e.getAttribute('autocomplete'), tag: e.tagName.toLowerCase(), id, placeholder: e.getAttribute('placeholder'), ariaLabel: e.getAttribute('aria-label'), label: ((lab as HTMLElement | null)?.innerText || '').slice(0, 120), empty: !(e as HTMLInputElement).value, visible: r.width > 0 && r.height > 0 }
       })
       .catch(() => null)
     if (!d || !d.empty || !d.visible || !isSafeProductField(d)) continue
@@ -3857,8 +3867,15 @@ async function cartTest(page: Page): Promise<{ note: string; tile?: Tile }> {
               const v = (prod?.variants || []).find((x: { available: boolean }) => x.available)
               if (v) id = v.id
               else if (prod?.variants?.length) {
-                const list = await fetch('/products.json?limit=10').then((x) => x.json()).catch(() => null)
-                const other = (list?.products || []).flatMap((p: { variants?: { id: number; available: boolean }[] }) => p.variants || []).find((x: { available: boolean }) => x.available)
+                const list = await fetch('/products.json?limit=30').then((x) => (x.ok ? x.json() : null)).catch(() => null)
+                // a blocked or missing product list is not "everything sold out"
+                if (!list?.products) return { ok: false, none: 'the product is sold out, and the store does not share its product list, so no other product could be added' }
+                // never a gift card or a subscription-only product (no real cart or shipping step)
+                const SKIP = /gift ?card|carte cadeau|gutschein|cadeaukaart|tarjeta regalo|subscri|abonnement|abo\b|membership|club/i
+                const other = (list.products as { title?: string; handle?: string; product_type?: string; variants?: { id: number; available: boolean; requires_shipping?: boolean }[] }[])
+                  .filter((p) => !SKIP.test(`${p.title} ${p.handle} ${p.product_type}`))
+                  .flatMap((p) => p.variants || [])
+                  .find((x) => x.available && x.requires_shipping !== false)
                 if (!other) return { ok: false, allSoldOut: true }
                 id = other.id
                 fallback = true
@@ -4885,9 +4902,15 @@ async function cartPage(page: Page, device: 'desktop' | 'mobile', width: number,
     res = await go()
   }
   await runDelayedScripts(page)
-  if (!res) return { tiles: [], note: 'cart page did not load' }
-  if (res.status() === 429) return { tiles: [], note: 'cart page refused our automated visit (429 too many requests)' }
-  if (res.status() >= 400) return { tiles: [], note: `no cart page (/cart answered ${res.status()})` }
+  // a heavy cart page can miss "loaded" within 20 s while it already shows the cart (brooklinen mobile,
+  // 17 Dec): keep it when the browser is on /cart and the page has text, rather than give up
+  if (!res) {
+    const onCart = /\/cart\/?$/.test(new URL(page.url()).pathname)
+    const shown = onCart && (await page.evaluate(() => (document.body?.innerText || '').trim().length > 80).catch(() => false))
+    if (!shown) return { tiles: [], note: 'cart page did not load' }
+  }
+  if (res?.status() === 429) return { tiles: [], note: 'cart page refused our automated visit (429 too many requests)' }
+  if (res && res.status() >= 400) return { tiles: [], note: `no cart page (/cart answered ${res.status()})` }
   await page.waitForNetworkIdle({ idleTime: 600, timeout: 5000 }).catch(() => {})
   if (/verify (you are human|your browser)|security check|just a moment/i.test(await page.title().catch(() => ''))) return { tiles: [], note: 'cart page: bot check' }
   // some stores (headless, drawer-only) redirect /cart elsewhere: then there is no cart page
@@ -5035,8 +5058,12 @@ function firstVariant(shopPage: Page, productPath: string): Promise<string[]> {
       let v = p && (p.variants || []).find((x: { available: boolean }) => x.available)
       // sold out: another product of the store, like cartTest (owner decision 2026-12-14)
       if (!v && p?.variants?.length) {
-        const list = await fetch('/products.json?limit=10').then((r) => r.json()).catch(() => null)
-        v = (list?.products || []).flatMap((q: { variants?: { id: number; available: boolean }[] }) => q.variants || []).find((x: { available: boolean }) => x.available)
+        const list = await fetch('/products.json?limit=30').then((r) => (r.ok ? r.json() : null)).catch(() => null)
+        const SKIP = /gift ?card|carte cadeau|gutschein|cadeaukaart|tarjeta regalo|subscri|abonnement|abo\b|membership|club/i
+        v = ((list?.products || []) as { title?: string; handle?: string; product_type?: string; variants?: { id: number; available: boolean; requires_shipping?: boolean }[] }[])
+          .filter((q) => !SKIP.test(`${q.title} ${q.handle} ${q.product_type}`))
+          .flatMap((q) => q.variants || [])
+          .find((x) => x.available && x.requires_shipping !== false)
       }
       return v ? [`${v.id}:1`] : []
     }, productPath)
@@ -5254,6 +5281,9 @@ function sweepStaleProfiles() {
  * add-to-cart, hover measurement, mobile menu), about 20 to 45 seconds. On for test scans; the free scan turns
  * them on once such a checkpoint is Live.
  */
+/** The capture answers by then (the API routes allow 300 s): what is still running is cut and kept as "took too long". */
+export const CAPTURE_BUDGET_MS = 270000
+
 export async function captureEvidence(rawUrl: string, opts: { extended?: boolean; remote?: boolean } = {}): Promise<Evidence> {
   try {
     return await captureOnce(rawUrl, opts)
@@ -5314,6 +5344,9 @@ export async function switchToHome(page: Page, home: { country: string; currency
 
 async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: boolean } = {}): Promise<Evidence> {
   const t0 = Date.now()
+  // whatever a slow store still runs at this point is cut, so the scan answers inside the 300 s function
+  // limit with what it has (nuori, 17 Dec: past 300 s the platform killed the capture and every picture was lost)
+  const left = () => Math.max(3000, CAPTURE_BUDGET_MS - (Date.now() - t0))
   // the store's home market, asked while the browser starts
   const homeP = homeMarket(rawUrl).catch(() => null)
   // where the time goes, per step (kept in the facts, shown in the lab diagnostics)
@@ -5538,6 +5571,10 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
         await mobile.close().catch(() => {})
       } catch (e) {
         console.warn('[scanV2] mobile capture failed', String(e).slice(0, 200))
+        // keep a reason for the pictures the failed phone visit did not take (was coded "other")
+        const why = /time ?out|timed out/i.test(String(e)) ? 'took too long' : `failed (${String((e as Error)?.message || e).slice(0, 80)})`
+        if (!mobileCartPage.length && !mobileCartPageNote) mobileCartPageNote = `mobile visit ${why}`
+        if (!remoteP && desktopCheckout?.tiles.length && !mobileCheckout.length && !mobileCheckoutNote) mobileCheckoutNote = `our browser: mobile visit ${why}`
       }
     }
     const mobileP = opts.extended ? null : runMobile()
@@ -5748,35 +5785,39 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
       suggestP = measureSuggest(browser, finalUrl, null).catch(() => null)
     await (mobileP ?? runMobile())
     if (zoomRun) {
-      ;(facts as Record<string, unknown>).zoom = await zoomRun
+      ;(facts as Record<string, unknown>).zoom = await settleBy(zoomRun, left(), () => null)
       if (process.env.SCANV2_DEBUG) console.log('[zoom]', JSON.stringify((facts as Record<string, unknown>).zoom))
     }
-    if (loginP) (facts as Record<string, unknown>).login = await loginP
+    if (loginP) (facts as Record<string, unknown>).login = await settleBy(loginP, left(), () => null)
     if (searchP) {
-      ;(facts as Record<string, unknown>).search = await searchP
+      ;(facts as Record<string, unknown>).search = await settleBy(searchP, left(), () => null)
       if (process.env.SCANV2_DEBUG) console.log('[search]', JSON.stringify((facts as Record<string, unknown>).search))
     }
     if (suggestP) {
-      ;(facts as Record<string, unknown>).suggest = await suggestP
+      ;(facts as Record<string, unknown>).suggest = await settleBy(suggestP, left(), () => null)
       if (process.env.SCANV2_DEBUG) console.log('[suggest]', JSON.stringify((facts as Record<string, unknown>).suggest))
     }
     if (navP) {
-      ;(facts as Record<string, unknown>).collectionNav = await navP
+      ;(facts as Record<string, unknown>).collectionNav = await settleBy(navP, left(), () => null)
       if (process.env.SCANV2_DEBUG) console.log('[collection nav]', JSON.stringify((facts as Record<string, unknown>).collectionNav))
     }
     if (atcP) {
-      const { tile: _tile, ...atc } = await atcP
+      const { tile: _tile, ...atc } = await settleBy(atcP, left(), () => ({ kind: 'unclear', added: null, detail: 'took too long (scan time limit reached)', ms: Date.now() - t0 }) as unknown as Awaited<typeof atcP>)
       ;(facts as Record<string, unknown>).addToCartFeedback = atc
       if (process.env.SCANV2_DEBUG) console.log('[atc result]', finalUrl, JSON.stringify({ kind: (atc as AddToCartFeedback).kind, added: (atc as AddToCartFeedback).added, inCart: (atc as AddToCartFeedback).inCart, detail: (atc as AddToCartFeedback).detail }))
       if (process.env.SCANV2_DEBUG) console.log('[atc feedback]', JSON.stringify(atc))
     }
     if (remoteP) {
-      const r = await remoteP
+      const r = await settleBy(remoteP, left(), () => ({
+        desktop: remoteDone.desktop?.tiles.length ? remoteDone.desktop : { tiles: [], note: 'remote browser: took too long (scan time limit reached)' },
+        mobile: [...remoteDone.mobile],
+        mobileNote: remoteDone.mobile.length ? undefined : 'remote browser: took too long (scan time limit reached before the mobile checkout)',
+      }))
       desktopCheckout = r.desktop
       mobileCheckout = r.mobile
       mobileCheckoutNote = r.mobileNote
     }
-    if (psiP) (facts as Record<string, unknown>).pageSpeed = await psiP
+    if (psiP) (facts as Record<string, unknown>).pageSpeed = await settleBy(psiP, left(), () => ({ error: 'took too long (scan time limit reached)' }))
 
     return {
       url: rawUrl,

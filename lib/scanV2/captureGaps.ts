@@ -41,7 +41,7 @@ const RULES: [GapCode, RegExp][] = [
   ['password', /\/password\b/i],
   ['blocked', /refused our automated|bot check|captcha|access denied|problem with (our|the) checkout/i],
   ['remote_down', /remote browser (unavailable|did not connect)/i],
-  ['timeout', /took too long|did not load/i],
+  ['timeout', /took too long|did not load|time ?out|timed out/i],
   ['sold_out', /sold ?out/i],
   ['option_needed', /option needed/i],
   ['no_add_button', /no add-to-cart button/i],
@@ -93,7 +93,8 @@ export function captureGaps(ev: GapEvidence): CaptureGap[] {
 export function addNote(r: { ok: boolean; count?: number; status?: number; description?: string; fallback?: boolean; quantity?: number; allSoldOut?: boolean }): string {
   if (r.allSoldOut) return 'add to cart refused (all products sold out)'
   if (!r.ok) return `add to cart refused (${r.status ?? 'no answer'}${r.description ? `: ${r.description.slice(0, 140)}` : ''})`
-  const how = r.fallback ? ' (another product: the one scanned is sold out)' : r.quantity && r.quantity > 1 ? ` (quantity ${r.quantity}: the store's minimum)` : ''
+  const parts = [r.fallback ? 'another product: the one scanned is sold out' : '', r.quantity && r.quantity > 1 ? `quantity ${r.quantity}: the store's minimum` : ''].filter(Boolean)
+  const how = parts.length ? ` (${parts.join('; ')})` : ''
   return `one item added${how}, cart now holds ${r.count ?? '?'}`
 }
 

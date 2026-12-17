@@ -1,102 +1,102 @@
 [
  {
-  "id": "brightland",
-  "url": "https://brightland.co/products/feast-sage-parsley-thyme-olive-oil",
-  "theme": "brightland/snoopy"
- },
- {
-  "id": "cafedesguerriers",
-  "url": "https://cafedesguerriers.fr/products/pack-decouverte",
-  "theme": "CDG - Live + Advertorial Travail"
- },
- {
-  "id": "cornhole",
-  "url": "https://cornhole.dk/products/cornio-gym-cornhole-traeningsspil",
-  "theme": "Cornhole CRO - Hide 0% badge"
- },
- {
-  "id": "esteden",
-  "url": "https://esteden.be/products/mobitec-rennes-table-rennes-hetre-chene-ou-noyer-sans-allonge",
-  "theme": "À l'Est d'Eden v 2.0.3."
- },
- {
-  "id": "helmboots",
-  "url": "https://helmboots.com/products/the-knox-black",
-  "theme": "Helm - BFCM 2026 [Gift copy]"
- },
- {
-  "id": "nuori",
-  "url": "https://nuori.com/products/the-at-home-facial-kit",
-  "theme": "NUORI 1.1"
- },
- {
-  "id": "partakefoods",
-  "url": "https://partakefoods.com/products/girl-scouts-sparkables",
-  "theme": "partakefoods-new/main"
- },
- {
-  "id": "tiptoe",
-  "url": "https://tiptoe.fr/products/table-ronde-new-modern-noyer-eco-certifie",
-  "theme": "US Logic Revamp"
+  "id": "brooklinen",
+  "url": "https://brooklinen.com/products/patchwork-quilt",
+  "theme": "Dawn"
  },
  {
   "id": "thesill",
   "url": "https://thesill.com/products/plant-of-the-month-club-pet-friendly",
-  "theme": "The Sill v5.0.0"
+  "theme": "Horizon (Dawn family); product sold out on 17 Dec"
  },
  {
-  "id": "yellowleafhammocks",
-  "url": "https://yellowleafhammocks.com/products/hammock-yacht",
-  "theme": "YLH Theme - Production1 - MO - S - D (15-06-25)"
+  "id": "ecoalf",
+  "url": "https://ecoalf.com/products/cale-t-shirt-woman-asteroid-aw25",
+  "theme": "Horizon (Dawn family)"
+ },
+ {
+  "id": "gigi-store",
+  "url": "https://gigi-store.be/products/laisse-lime",
+  "theme": "Impulse"
+ },
+ {
+  "id": "snocks",
+  "url": "https://snocks.com/products/ripp-tanktop-damen",
+  "theme": "Prestige-based (theme store id 855)"
+ },
+ {
+  "id": "brightland",
+  "url": "https://brightland.co/products/feast-sage-parsley-thyme-olive-oil",
+  "theme": "Impact (Prestige's maker)"
+ },
+ {
+  "id": "cafedesguerriers",
+  "url": "https://cafedesguerriers.fr/products/pack-decouverte",
+  "theme": "Impact (Prestige's maker)"
  },
  {
   "id": "beardbrand",
   "url": "https://beardbrand.com/products/bold-fortune-classic-beard-bundle",
-  "theme": "Split v1.0.4.0.1 [kb repo alignment]"
+  "theme": "Split"
  },
  {
-  "id": "bellroy",
-  "url": "https://bellroy.com/products/lite-tech-kit",
-  "theme": "custom (headless)"
+  "id": "nuori",
+  "url": "https://nuori.com/products/the-at-home-facial-kit",
+  "theme": "Vessel"
  },
  {
-  "id": "chubbiesshorts",
-  "url": "https://chubbiesshorts.com/products/the-sun-shield-sun-crewneck",
-  "theme": "custom (headless)"
+  "id": "packagefreeshop",
+  "url": "https://packagefreeshop.com/products/multi-purpose-cleaning-spray-1",
+  "theme": "Pitch"
  },
  {
-  "id": "gymshark",
-  "url": "https://gymshark.com/products/gymshark-storm-seamless-leggings-leggings-purple-aw26",
-  "theme": "Hydra 1.15.0 | Store 1.39.0 (BF backup)"
- },
- {
-  "id": "rothys",
-  "url": "https://rothys.com/products/womens-cozy-bit-loafer-mule-revelvet-black",
-  "theme": "rothys/production"
- },
- {
-  "id": "ohpolly",
-  "url": "https://ohpolly.com/products/vianne-embellished-satin-heeled-mule-in-gold",
-  "theme": "Oh Polly UK by BAO Production 12/26"
- },
- {
-  "id": "bombas",
-  "url": "https://bombas.com/",
-  "theme": "unknown (blocks our requests: 429)"
- },
- {
-  "id": "skims",
-  "url": "https://skims.com/products/long-sleeve-t-shirt-amethyst",
-  "theme": "custom (headless)"
+  "id": "helmboots",
+  "url": "https://helmboots.com/products/the-knox-black",
+  "theme": "Nimbus"
  },
  {
   "id": "tiege",
   "url": "https://tiege.com/products/deo-copy",
-  "theme": "Fueled - Copy of Brand Refresh"
+  "theme": "Broadcast"
+ },
+ {
+  "id": "esteden",
+  "url": "https://esteden.be/products/mobitec-rennes-table-rennes-hetre-chene-ou-noyer-sans-allonge",
+  "theme": "Ecomus"
+ },
+ {
+  "id": "cornhole",
+  "url": "https://cornhole.dk/products/cornio-gym-cornhole-traeningsspil",
+  "theme": "custom"
  },
  {
   "id": "kettleandfire",
   "url": "https://kettleandfire.com/products/glossy-mug-11oz",
-  "theme": "kettleandfire-theme-bis-dedupe-2026-10-28"
+  "theme": "custom"
+ },
+ {
+  "id": "partakefoods",
+  "url": "https://partakefoods.com/products/girl-scouts-sparkables",
+  "theme": "custom"
+ },
+ {
+  "id": "ohpolly",
+  "url": "https://ohpolly.com/products/vianne-embellished-satin-heeled-mule-in-gold",
+  "theme": "custom"
+ },
+ {
+  "id": "yellowleafhammocks",
+  "url": "https://yellowleafhammocks.com/products/hammock-yacht",
+  "theme": "custom"
+ },
+ {
+  "id": "tiptoe",
+  "url": "https://tiptoe.fr/products/table-ronde-new-modern-noyer-eco-certifie",
+  "theme": "custom"
+ },
+ {
+  "id": "gymshark",
+  "url": "https://gymshark.com/products/gymshark-storm-seamless-leggings-leggings-purple-aw26",
+  "theme": "custom (GS2)"
  }
 ]

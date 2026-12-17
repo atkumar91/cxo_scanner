@@ -3,7 +3,7 @@
 // patterns used to get past age gates and minimum-quantity apps. Pure: no imports, never throws, so
 // node --test loads it directly (tests/checkoutSafety.test.mjs).
 
-type Field = { name?: string | null; type?: string | null; autocomplete?: string | null; tag?: string | null }
+type Field = { name?: string | null; type?: string | null; autocomplete?: string | null; tag?: string | null; id?: string | null; placeholder?: string | null; ariaLabel?: string | null; label?: string | null }
 
 /** The only checkout fields the scanner may fill, by Shopify's `name` attribute. */
 export const CHECKOUT_FIELDS = ['countryCode', 'zone', 'address1', 'postalCode', 'city'] as const
@@ -24,6 +24,9 @@ export function isSafeProductField(f: Field): boolean {
   const type = (f.type || 'text').toLowerCase()
   if (!(tag === 'textarea' || (tag === 'input' && type === 'text'))) return false
   if (/e-?mail|phone|\btel\b|contact|card/i.test(f.name || '')) return false
+  // the name can be meaningless (properties[_field1]): what the shopper sees or the id must not say contact data either
+  const shown = [f.id, f.placeholder, f.ariaLabel, f.label].filter(Boolean).join(' ')
+  if (/e-?mail|courriel|phone|\btel\b|telefon|téléphone|mobile|contact|card/i.test(shown)) return false
   return !PERSONAL_AUTOCOMPLETE.test(f.autocomplete || '')
 }
 
