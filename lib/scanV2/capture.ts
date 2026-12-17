@@ -3443,11 +3443,15 @@ export async function addToCartFeedback(
     const done = (kind: AddToCartFeedback['kind'], detail: string) => ({ kind, added, detail, ms: Date.now() - t0, tile })
     // the store took the shopper to the cart or straight to checkout
     if (urlAfter !== urlBefore && /\/(cart|checkouts?)(\/|$)/.test(pathAfter)) return done('cartPage', `went to ${pathAfter}`)
-    if (seen?.panel) return done(seen.panel.kind === 'drawer' ? 'drawer' : 'popup', seen.panel.text)
+    const emptyCart = (t: string) => /cart is empty|bag is empty|basket is empty|empty cart|panier est vide|warenkorb ist leer|winkelwagen is leeg|carrito está vacío|\b(cart|bag|basket)\s*\(0\)/i.test(t)
+    if (seen?.panel && !(emptyCart(seen.panel.text) && added !== true)) return done(seen.panel.kind === 'drawer' ? 'drawer' : 'popup', seen.panel.text)
+    if (seen?.panel) return unclear(`a cart drawer opened but says the cart is empty ("${seen.panel.text.slice(0, 60)}")`)
     if (seen?.overlay?.cart) return done('drawer', `a cart panel covering ${Math.round(seen.overlay.share * 100)}% of the window`)
     if (seen?.message) return done('message', seen.message)
     if (/drawer opened/.test(res.note)) return done('drawer', 'a cart panel with a checkout button')
     // something large appeared that we cannot read as a cart: never a fail
+    // the store's cart confirms the item went in, and a large panel slid over the page at that moment: that is the feedback
+    if (seen?.overlay && added === true) return done('drawer', `a panel covering ${Math.round(seen.overlay.share * 100)}% of the window opened as the item went in`)
     if (seen?.overlay) return unclear(`a layer covering ${Math.round(seen.overlay.share * 100)}% of the window appeared, not recognisable as a cart`)
     if (!res.ok && added !== true) return unclear(`could not add the item: ${res.note}`)
     // nothing seen: only a failure when the store's own cart confirms the item really went in
@@ -3455,12 +3459,25 @@ export async function addToCartFeedback(
     const headerAfter = await headerText()
     return headerAfter && headerAfter !== headerBefore ? done('countOnly', 'only the header changed') : done('nothing', 'the item was added, nothing on screen changed')
   }
+  const attempt = async (ms: number) => {
+    try {
+      const p = run()
+      p.catch(() => {}) // after a timeout the window is closed under it: that late error is expected
+      return await Promise.race([p, new Promise<AddToCartFeedback & { tile?: Tile }>((r) => setTimeout(() => r(unclear('took too long')), ms))])
+    } catch (e) {
+      return unclear(`failed (${String((e as Error)?.message || e).slice(0, 60)})`)
+    }
+  }
   try {
-    const p = run()
-    p.catch(() => {}) // after a timeout the window is closed under it: that late error is expected
-    return await Promise.race([p, new Promise<AddToCartFeedback & { tile?: Tile }>((r) => setTimeout(() => r(unclear('took too long')), 30000))])
-  } catch (e) {
-    return unclear(`failed (${String((e as Error)?.message || e).slice(0, 60)})`)
+    const first = await attempt(45000)
+    // a browser error ("Connection closed", "detached Frame", a click that failed): once more in a fresh window
+    if (first.kind !== 'unclear' || !/^failed|click failed|detached|Target closed|Connection closed/i.test(first.detail) || Date.now() - t0 > 30000) return first
+    const c0 = ctx as { close: () => Promise<void> } | null
+    if (c0) await Promise.race([c0.close().catch(() => {}), new Promise((r) => setTimeout(r, 3000))])
+    ctx = null
+    tile = undefined
+    const second = await attempt(30000)
+    return second.kind === 'unclear' ? { ...second, detail: `${second.detail} (second try; first: ${first.detail})` } : second
   } finally {
     const c = ctx as { close: () => Promise<void> } | null
     if (c) await Promise.race([c.close().catch(() => {}), new Promise((r) => setTimeout(r, 3000))])
@@ -3488,10 +3505,19 @@ async function clickAddToCart(page: Page): Promise<{ ok: boolean; note: string; 
     const state = () => page.evaluate((src: string) => {
       const re = new RegExp(src, 'i')
       const vis = (el: Element) => { const r = el.getBoundingClientRect(); const st = getComputedStyle(el); return r.width > 40 && r.height > 20 && st.visibility !== 'hidden' && st.display !== 'none' }
-      const btns = Array.from(document.querySelectorAll('button, [role="button"], input[type="submit"], a')).filter((el) => vis(el) && re.test(((el as HTMLElement).innerText || (el as HTMLInputElement).value || el.getAttribute('aria-label') || '').trim()))
-      const b = btns.sort((a, c) => c.getBoundingClientRect().width * c.getBoundingClientRect().height - a.getBoundingClientRect().width * a.getBoundingClientRect().height)[0] as HTMLElement | undefined
+      const text = (el: Element) => ((el as HTMLElement).innerText || (el as HTMLInputElement).value || el.getAttribute('aria-label') || '').trim()
+      // the product form's own button first: pages repeat "Add to cart" in carousels, and some label it in other words
+      const inCartForm = (el: Element) => /\/cart\/add/.test((el as HTMLButtonElement).form?.getAttribute('action') || '')
+      const formBtn = Array.from(document.querySelectorAll('form[action*="/cart/add"] [type="submit"], form[action*="/cart/add"] [name="add"], button[form], input[type="submit"][form]'))
+        .filter((el) => el.closest('form[action*="/cart/add"]') || inCartForm(el))
+        .filter((el) => vis(el) && !el.closest('aside, [role="dialog"], [class*="recommend" i], [class*="related" i], [class*="upsell" i], [class*="carousel" i], [class*="slider" i]') && !/sold ?out|épuisé|ausverkauft|uitverkocht|agotado|notify/i.test(text(el)))
+        .sort((a, c) => a.getBoundingClientRect().top - c.getBoundingClientRect().top)[0] as HTMLElement | undefined
+      const btns = Array.from(document.querySelectorAll('button, [role="button"], input[type="submit"], a')).filter((el) => vis(el) && re.test(text(el)))
+      const b = formBtn || (btns.sort((a, c) => c.getBoundingClientRect().width * c.getBoundingClientRect().height - a.getBoundingClientRect().width * a.getBoundingClientRect().height)[0] as HTMLElement | undefined)
       const header = Array.from(document.querySelectorAll('header, [class*="header" i]')).map((h) => (h as HTMLElement).innerText).join(' ').replace(/\s+/g, ' ').slice(0, 2000)
       if (!b) return { found: false, header }
+      document.querySelectorAll('[data-cxo-atc]').forEach((x) => x.removeAttribute('data-cxo-atc'))
+      b.setAttribute('data-cxo-atc', '1')
       b.scrollIntoView({ block: 'center' })
       const r = b.getBoundingClientRect()
       return { found: true, disabled: (b as HTMLButtonElement).disabled || b.getAttribute('aria-disabled') === 'true', x: r.left + r.width / 2, y: r.top + r.height / 2, header }
@@ -3505,21 +3531,35 @@ async function clickAddToCart(page: Page): Promise<{ ok: boolean; note: string; 
     }
     // a required choice first (size, colour…): the first option that isn't sold out
     if (needsChoice) {
-      await page.evaluate(() => {
+      // mark the candidate options: buttons and radios before labels, sold-out or disabled-looking ones left out
+      const n = await page.evaluate(() => {
+        // size groups first: a colour swatch often opens another product page
+        const isSize = (g: Element) => /size|taille|größe|maat|talla|taglia/i.test(`${g.getAttribute('class') || ''} ${g.getAttribute('aria-label') || ''} ${g.querySelector('legend')?.textContent || ''}`)
         const groups = Array.from(document.querySelectorAll('fieldset, [role="radiogroup"], [class*="size" i], [class*="variant" i], [class*="option" i], [class*="swatch" i]'))
+          .filter((g) => !/swatch|colou?r/i.test(g.getAttribute('class') || '') || isSize(g))
+          .sort((a, c) => Number(isSize(c)) - Number(isSize(a)))
         for (const g of groups) {
-          const opts = Array.from(g.querySelectorAll('button, [role="radio"], input[type="radio"], label')).filter((o) => {
+          const all = Array.from(g.querySelectorAll('button, [role="radio"], input[type="radio"], label')).filter((o) => {
             const t = `${(o as HTMLElement).innerText || ''} ${o.getAttribute('aria-label') || ''} ${o.getAttribute('class') || ''}`
             const r = o.getBoundingClientRect()
-            return r.width > 10 && r.height > 10 && !(o as HTMLButtonElement).disabled && o.getAttribute('aria-disabled') !== 'true' && !/sold ?out|unavailable|épuisé|ausverkauft|uitverkocht|agotado|disabled/i.test(t)
+            return (r.width > 10 && r.height > 10 || (o as HTMLInputElement).type === 'radio') && !(o as HTMLButtonElement).disabled && o.getAttribute('aria-disabled') !== 'true' && !/sold ?out|unavailable|épuisé|ausverkauft|uitverkocht|agotado|disabled|prev|next|view cart/i.test(t)
           })
-          if (opts.length > 1) { (opts[0] as HTMLElement).click(); break }
+          const strong = all.filter((o) => o.tagName !== 'LABEL')
+          const opts = (strong.length ? strong : all).slice(0, 8)
+          // a real choice: the group holds several options, even if all but one are sold out
+          const total = g.querySelectorAll('button, [role="radio"], input[type="radio"]').length
+          if (opts.length > 1 || (opts.length === 1 && total > 2)) { opts.forEach((o, i) => o.setAttribute('data-cxo-opt', String(i))); return opts.length }
         }
         const sel = Array.from(document.querySelectorAll('select')).find((x) => x.options.length > 1 && !x.value)
         if (sel) { sel.selectedIndex = 1; sel.dispatchEvent(new Event('change', { bubbles: true })) }
-      }).catch(() => {})
-      await new Promise((r) => setTimeout(r, 800))
-      s0 = await state()
+        return 0
+      }).catch(() => 0)
+      for (let i = 0; i < Math.max(n, 1); i++) {
+        if (n) await page.evaluate((k: number) => { const o = document.querySelector(`[data-cxo-opt="${k}"]`) as HTMLElement | null; o?.click() }, i).catch(() => {})
+        await new Promise((r) => setTimeout(r, 700))
+        s0 = await state()
+        if (s0.found && !s0.disabled) break
+      }
       if (!s0.found || s0.disabled) return { ok: false, note: 'add-to-cart button stays disabled (option needed)' }
     }
     await page.mouse.click(s0.x!, s0.y!)
@@ -3538,7 +3578,19 @@ async function clickAddToCart(page: Page): Promise<{ ok: boolean; note: string; 
       const count = (t: string) => { const m = t.match(/(?:cart|bag|basket|panier|warenkorb)[^0-9]{0,12}(\d{1,2})|(\d{1,2})[^0-9]{0,6}(?:items?|articles?|artikel)/i); return m ? Number(m[1] || m[2]) : 0 }
       return { drawer, counted: count(header) > count(before) }
     }, s0.header || '').catch(() => ({ drawer: false, counted: false }))
-    const ok = after.drawer || after.counted || !!variant
+    let ok = after.drawer || after.counted || !!variant
+    if (!ok) {
+      const cartJs = () => page.evaluate(async () => { try { const r = await fetch('/cart.js'); return r.ok ? (await r.json()).item_count as number : null } catch { return null } }).catch(() => null)
+      const c0 = await cartJs()
+      await page.evaluate(() => (document.querySelector('[data-cxo-atc]') as HTMLElement | null)?.click()).catch(() => {})
+      await new Promise((r) => setTimeout(r, 2500))
+      await page.waitForNetworkIdle({ idleTime: 600, timeout: 5000 }).catch(() => {})
+      const c1 = await cartJs()
+      if (variant || (typeof c0 === 'number' && typeof c1 === 'number' && c1 > c0)) {
+        ok = true
+        return { ok, note: 'one item added by clicking add to cart (store confirmed the item, second click)', variant }
+      }
+    }
     return { ok, note: ok ? `one item added by clicking add to cart (${after.drawer ? 'drawer opened' : after.counted ? 'cart count went up' : 'store confirmed the item'})` : 'clicked add to cart, nothing changed', variant }
   } catch (e) {
     return { ok: false, note: `add-to-cart click failed (${String((e as Error)?.message || e).slice(0, 60)})` }
@@ -5313,6 +5365,10 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
     const zoomRun = zoomP ? (atcP ?? Promise.resolve(null)).then(() => measureZoom(browser, finalUrl)).catch(() => null) : null
     // collection pages: press back after opening a product, and click one filter (private window, alongside the phone visit)
     const navP = opts.extended && detectPageTypeFromUrl(finalUrl) === 'category' ? measureCollectionNav(browser, finalUrl).catch(() => null) : null
+    // search suggestions (#4) on product and collection pages too: the header search is the same on every page.
+    // After the other private-window tests (one at a time), with no menu word: it picks letters from the store's products
+    if (opts.extended && !suggestP && detectPageTypeFromUrl(finalUrl) !== 'homepage')
+      suggestP = (zoomRun ?? atcP ?? navP ?? Promise.resolve(null)).then(() => measureSuggest(browser, finalUrl, null)).catch(() => null)
     await (mobileP ?? runMobile())
     if (zoomRun) {
       ;(facts as Record<string, unknown>).zoom = await zoomRun

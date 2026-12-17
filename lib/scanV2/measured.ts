@@ -850,7 +850,11 @@ export const MEASURED: Record<string, Measure> = {
   // measurement can judge it. Not seen → couldn't check (often geo-targeted to EU visitors).
   recqdZbBbXoGLLZYV: (ev) => {
     const c = (ev.mobileFacts as Record<string, any>)?.cookieBanner
-    if (!c?.found) return { answer: 'unknown', evidence: 'No cookie banner was shown to our visit (stores often show it only to EU visitors), so we could not check it.' }
+    if (!c) return { answer: 'unknown', evidence: 'The phone view of the page could not be captured, so we could not look for a cookie banner.' }
+    // scans run in an EU region (vercel.json: fra1): no banner for a visitor from the EU means the store shows none to EU shoppers
+    const euVisit = /^(fra|cdg|dub|arn|lhr)\d/.test(process.env.VERCEL_REGION || '')
+    if (!c.found && euVisit) return { answer: 'na', evidence: 'No cookie banner was shown to our visit from the EU (Frankfurt), so there is no banner to judge.' }
+    if (!c.found) return { answer: 'unknown', evidence: 'No cookie banner was shown to our visit (stores often show it only to EU visitors), so we could not check it.' }
     if (c.wall) return { answer: 'fail', evidence: 'The cookie banner blocks the whole phone screen until the shopper answers it (a cookie wall).' }
     if (c.coversPct >= 60) return { answer: 'fail', evidence: `The cookie banner covers about ${c.coversPct}% of a phone screen.` }
     if (!c.reject && !c.accept) return { answer: 'fail', evidence: 'The cookie banner has no accept or reject button: the shopper can only open the preferences or close it (consent taken by "continuing to browse").' }
