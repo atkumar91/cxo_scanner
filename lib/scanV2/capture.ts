@@ -3294,8 +3294,17 @@ export async function addToCartFeedback(
   let tile: Tile | undefined
   const unclear = (detail: string) => ({ kind: 'unclear' as const, added: null, detail, ms: Date.now() - t0, tile })
   let ctx: Awaited<ReturnType<LaunchedBrowser['createBrowserContext']>> | null = null
+  // the scan's browser can be gone by now (heavy pages: "Connection closed"): then this test gets its own browser
+  let b: LaunchedBrowser = browser
+  let own: LaunchedBrowser | null = null
+  const fresh = async () => {
+    if (own) await Promise.race([own.close().catch(() => {}), new Promise((r) => setTimeout(r, 3000))])
+    own = await launchPuppeteerBrowser({ windowSizeArg: `--window-size=${DESKTOP.width},${DESKTOP.height}` })
+    b = own
+  }
   const run = async (): Promise<AddToCartFeedback & { tile?: Tile }> => {
-    ctx = await browser.createBrowserContext()
+    if (!b.connected) await fresh()
+    ctx = await b.createBrowserContext()
     const page = await ctx.newPage()
     await page.setViewport({ width: DESKTOP.width, height: DESKTOP.height })
     // the browser as it is: no user agent or language override. In a fresh window, an override that does not
@@ -3471,16 +3480,20 @@ export async function addToCartFeedback(
   try {
     const first = await attempt(30000)
     // a browser error ("Connection closed", "detached Frame", a click that failed): once more in a fresh window
-    if (first.kind !== 'unclear' || !/^failed|click failed|detached|Target closed|Connection closed/i.test(first.detail) || Date.now() - t0 > 20000) return first
+    if (first.kind !== 'unclear' || !/^failed|click failed|detached|Target closed|Connection closed/i.test(first.detail) || (Date.now() - t0 > 20000 && b.connected)) return first
     const c0 = ctx as { close: () => Promise<void> } | null
     if (c0) await Promise.race([c0.close().catch(() => {}), new Promise((r) => setTimeout(r, 3000))])
     ctx = null
     tile = undefined
+    // the browser died ("Connection closed", "Target closed"): the second try runs in a fresh browser
+    if (!b.connected || /Connection closed|Target closed/i.test(first.detail)) await fresh().catch(() => {})
     const second = await attempt(25000)
     return second.kind === 'unclear' ? { ...second, detail: `${second.detail} (second try; first: ${first.detail})` } : second
   } finally {
     const c = ctx as { close: () => Promise<void> } | null
     if (c) await Promise.race([c.close().catch(() => {}), new Promise((r) => setTimeout(r, 3000))])
+    const o = own as LaunchedBrowser | null
+    if (o) await Promise.race([o.close().catch(() => {}), new Promise((r) => setTimeout(r, 3000))])
   }
 }
 
