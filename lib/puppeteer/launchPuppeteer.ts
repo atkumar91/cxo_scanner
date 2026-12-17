@@ -33,8 +33,10 @@ export async function launchPuppeteerBrowser(options?: {
       // `@sparticuz/chromium` runs chrome-headless-shell on serverless.
       headless: 'shell',
       executablePath: await chromium.executablePath(),
-      // Sparticuz-recommended args for AWS/Vercel serverless
-      args: [...chromium.args, windowSizeArg, '--disable-web-security'],
+      // Sparticuz-recommended args for AWS/Vercel serverless, without --single-process: in one process,
+      // opening a private window (createBrowserContext: add-to-cart feedback, zoom, search, filters, cookie
+      // banner) fails with "Target.createTarget: Target closed" and takes the whole browser down
+      args: [...chromium.args.filter((a) => a !== '--single-process'), windowSizeArg, '--disable-web-security'],
     })
   }
 
