@@ -3469,7 +3469,7 @@ export async function addToCartFeedback(
     }
   }
   try {
-    const first = await attempt(45000)
+    const first = await attempt(30000)
     // a browser error ("Connection closed", "detached Frame", a click that failed): once more in a fresh window
     if (first.kind !== 'unclear' || !/^failed|click failed|detached|Target closed|Connection closed/i.test(first.detail) || Date.now() - t0 > 20000) return first
     const c0 = ctx as { close: () => Promise<void> } | null
