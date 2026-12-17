@@ -111,7 +111,7 @@ export type Evidence = {
 }
 
 export class PageCheckError extends Error {
-  code: 'not_found' | 'redirected' | 'blocked' | 'unreachable'
+  code: 'not_found' | 'redirected' | 'blocked' | 'unreachable' | 'password'
   constructor(code: PageCheckError['code'], message: string) {
     super(message)
     this.code = code
@@ -3239,6 +3239,11 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
       throw new PageCheckError('blocked', 'This store blocks automated visits, so we could not see the page.')
     const wantedPath = new URL(rawUrl).pathname
     const gotPath = new URL(finalUrl).pathname
+    // a store behind its password page ("Coming soon / Enter using password"): nothing a shopper sees can be
+    // checked, so the scan fails with a clear reason instead of scoring the password page
+    // (security-incidents-dont-delete-me.myshopify.com was scored 63 as a homepage: 16 and 17 Dec)
+    if (/^\/([a-z]{2}([-_][a-z]{2})?\/)?password\/?$/i.test(gotPath) && !/\/password\/?$/i.test(wantedPath))
+      throw new PageCheckError('password', 'This store is password-protected, so we could not see it. Remove the password (Online Store → Preferences) or scan again once the store is open.')
     if (/\/products?\//.test(wantedPath) && !/\/products?\//.test(gotPath))
       throw new PageCheckError('redirected', 'This link redirects away from the product page (the product may be gone). Try another product URL.')
 
