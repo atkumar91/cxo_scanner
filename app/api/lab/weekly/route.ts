@@ -17,8 +17,6 @@ export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
 export const maxDuration = 300
 
-const DRAFTS = 'https://cxo.studio/scan/lab/drafts'
-
 /** Off checkpoints are never fetched by the scanner: one count from Airtable. Null when it can't be read. */
 async function countOff(): Promise<number | null> {
   const apiKey = process.env.API_KEY
@@ -39,6 +37,9 @@ export async function GET(req: NextRequest) {
     const statusById = new Map(records.map((r) => [r.id, statusOf(r)] as const).filter(([, st]) => st === 'Live' || st === 'Draft'))
     const now = new Date()
     const exp = now.getTime() + PROMOTE_TOKEN_DAYS * 86_400_000
+    // production links stay on cxo.studio; staging/preview links open the deployment that signed them, so they are
+    // checked with that environment's own LAB_KEY (pre-production and production keys are separate in Vercel)
+    const DRAFTS = process.env.VERCEL_ENV === 'production' ? 'https://cxo.studio/scan/lab/drafts' : `${req.nextUrl.origin}/scan/lab/drafts`
     const report = weeklyReport({
       rows: rules.ok ? withLiveStatus(scoreboard(scans).rows, statusById, verdictOf) : scoreboard(scans).rows,
       totals: rules.ok ? { live: records.filter((r) => statusOf(r) === 'Live').length, draft: records.filter((r) => statusOf(r) === 'Draft').length, off } : { live: null, draft: null, off },
