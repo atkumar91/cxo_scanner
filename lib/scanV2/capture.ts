@@ -5351,6 +5351,11 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
   // whatever a slow store still runs at this point is cut, so the scan answers inside the 300 s function
   // limit with what it has (nuori, 17 Dec: past 300 s the platform killed the capture and every picture was lost)
   const left = () => Math.max(3000, CAPTURE_BUDGET_MS - (Date.now() - t0))
+  // checkout in our own browser (no Browserbase): one step after another, so each gets a cap; a slow checkout
+  // must never cost the whole capture (the route answers 504 with nothing past 300 s)
+  const OWN_CHECKOUT_MS = 60000
+  const ownCheckoutCap = () => Math.min(OWN_CHECKOUT_MS, left())
+  const TOO_LONG = 'took too long (scan time limit reached)'
   // the store's home market, asked while the browser starts
   const homeP = homeMarket(rawUrl).catch(() => null)
   // where the time goes, per step (kept in the facts, shown in the lab diagnostics)
@@ -5567,7 +5572,7 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
           if (!cartCheckout && mobileCartPage.length) cartCheckout = await measureMobileCheckout(mobile).catch(() => null)
           mobileFacts.cartCheckout = cartCheckout
           if (!remoteP && desktopCheckout?.tiles.length) {
-            const mc = await checkoutStep(mobile, 'mobile', MOBILE.width, MOBILE.height, 2).catch(() => ({ tiles: [] as Tile[], note: 'checkout capture failed' }))
+            const mc = await settleBy(checkoutStep(mobile, 'mobile', MOBILE.width, MOBILE.height, 2).catch(() => ({ tiles: [] as Tile[], note: 'checkout capture failed' })), ownCheckoutCap(), () => ({ tiles: [] as Tile[], note: TOO_LONG }))
             mobileCheckout = mc.tiles
             if (!mc.tiles.length) mobileCheckoutNote = `our browser: ${mc.note || 'no screenshot'}`
           }
@@ -5762,7 +5767,7 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
     let desktopCheckout: { tiles: Tile[]; note?: string; text?: string; shippingNote?: string } | undefined = remoteP
       ? undefined
       : itemInCart && opts.extended
-        ? await checkoutStep(desktop, 'desktop', DESKTOP.width, DESKTOP.height, 2).then((r) => (r.note ? { ...r, note: `our browser: ${r.note}` } : r)).catch(() => ({ tiles: [] as Tile[], note: 'checkout capture failed', text: undefined as string | undefined }))
+        ? await settleBy(checkoutStep(desktop, 'desktop', DESKTOP.width, DESKTOP.height, 2), ownCheckoutCap(), () => ({ tiles: [] as Tile[], note: TOO_LONG })).then((r) => (r.note ? { ...r, note: `our browser: ${r.note}` } : r)).catch(() => ({ tiles: [] as Tile[], note: 'checkout capture failed', text: undefined as string | undefined }))
         : undefined
     await desktop.close().catch(() => {})
     mark('desktopCart')
@@ -5787,7 +5792,13 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
     // a slow add to cart pushed product scans past the 300 s limit. No menu word: it picks letters from the products
     if (opts.extended && !suggestP && detectPageTypeFromUrl(finalUrl) !== 'homepage')
       suggestP = measureSuggest(browser, finalUrl, null).catch(() => null)
-    await (mobileP ?? runMobile())
+    // the phone visit gets what is left of the budget; what it finished by then is kept (its results are written as it goes)
+    let mobileLate = false
+    await settleBy((mobileP ?? runMobile()).then(() => undefined), left(), () => { mobileLate = true; return undefined })
+    if (mobileLate) {
+      if (!mobileCartPage.length && !mobileCartPageNote) mobileCartPageNote = `mobile visit ${TOO_LONG}`
+      if (!mobileCheckout.length && !mobileCheckoutNote) mobileCheckoutNote = `mobile visit ${TOO_LONG}`
+    }
     if (zoomRun) {
       ;(facts as Record<string, unknown>).zoom = await settleBy(zoomRun, left(), () => null)
       if (process.env.SCANV2_DEBUG) console.log('[zoom]', JSON.stringify((facts as Record<string, unknown>).zoom))
