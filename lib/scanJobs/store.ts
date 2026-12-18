@@ -173,6 +173,22 @@ export async function claimRetry(job: { id: string; status: JobStatus; attempts?
   return (data as ScanJob) || null
 }
 
+/** Fail a job still open in the same status and quiet since quietBefore (null if it moved meanwhile). */
+export async function failIfStillStuck(job: { id: string; status: string }, message: string, quietBefore: string): Promise<ScanJob | null> {
+  const { data, error } = await db().from(T).update({ status: 'failed', error: message.slice(0, 500), updated_at: new Date().toISOString() })
+    .eq('id', job.id).eq('status', job.status).lt('updated_at', quietBefore).select('*').maybeSingle()
+  if (error) throw new Error(error.message)
+  return (data as ScanJob) || null
+}
+
+/** Free scans open and quiet since quietBefore, any age (reports excluded), oldest first. */
+export async function listOpenQuiet(statuses: readonly string[], quietBefore: string, limit: number): Promise<ScanJob[]> {
+  const { data, error } = await db().from(T).select('*').in('status', [...statuses]).lt('updated_at', quietBefore)
+    .not('scan_id', 'like', 'report\\_%').order('updated_at', { ascending: true }).limit(limit)
+  if (error) throw new Error(error.message)
+  return (data as ScanJob[]) || []
+}
+
 export async function getJobByScanId(scanId: string): Promise<ScanJob | null> {
   const { data, error } = await db().from(T).select('*').eq('scan_id', scanId).maybeSingle()
   if (error) throw new Error(error.message)

@@ -68,3 +68,20 @@ export function sweepAction(job: SweepJob, now: number): SweepAction {
   if ((job.attempts || 0) < MAX_RETRIES) return isBackground(job) ? { kind: 'retry', mode: 'background', to: 'capturing' } : { kind: 'retry', mode: 'classic', to: 'server' }
   return { kind: 'fail', error: `timed out at ${job.step || 'unknown step'} (no progress for ${minutes} minutes, after a retry)`, alert: true }
 }
+
+/**
+ * Open with no progress for this long = dead for sure (every scan function stops after 300 s). Such a job
+ * is closed wherever it is seen (Jobs page, results page), not only by the cron: Vercel runs crons on the
+ * production deployment only, so on staging and previews the sweeper never runs.
+ */
+export const HARD_STUCK_MS = TOO_OLD_MS
+
+/**
+ * The failure message for a free scan open and quiet for HARD_STUCK_MS, or null. Closing never retries
+ * and never alerts: no OpenRouter credit, no email. Reports are left to their own sweeper.
+ */
+export function staleFail(job: SweepJob, now: number): string | null {
+  if (!(now - Date.parse(job.updated_at) >= HARD_STUCK_MS)) return null // also: no updated_at
+  const action = sweepAction(job, now)
+  return action.kind === 'fail' && !action.alert ? action.error : null
+}

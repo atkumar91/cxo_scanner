@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getJob } from '@/lib/scanJobs/store'
+import { closeIfStale } from '@/lib/scanJobs/closeStale'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -7,8 +8,10 @@ export const dynamic = 'force-dynamic'
 /** The results page opened from the email (or another device): the stored scan, once it's done. */
 export async function GET(_req: NextRequest, { params }: { params: { id: string } }) {
   if (!/^[0-9a-f-]{36}$/i.test(params.id)) return NextResponse.json({ error: 'not found' }, { status: 404 })
-  const job = await getJob(params.id).catch(() => null)
-  if (!job) return NextResponse.json({ error: 'not found' }, { status: 404 })
+  const found = await getJob(params.id).catch(() => null)
+  if (!found) return NextResponse.json({ error: 'not found' }, { status: 404 })
+  // stuck open for hours: fail it now, so the page shows the failure instead of waiting for ever
+  const job = await closeIfStale(found)
   return NextResponse.json(
     { status: job.status, snapshot: job.status === 'done' ? job.snapshot : null, error: job.status === 'failed' ? job.error : null, timing: job.answers?.timing ?? null, scanUrl: job.answers?.scanUrl ?? null, age: Math.round((Date.now() - new Date(job.created_at).getTime()) / 1000) },
     { headers: { 'Cache-Control': 'no-store' } },

@@ -1,7 +1,9 @@
 // Admin jobs API: the newest (?limit=, default 50, max 200) free scans and paid reports (pages folded under their report), with
-// status, step, time taken and error. Read only. Behind LAB_KEY, like the leads dashboard.
+// status, step, time taken and error. Behind LAB_KEY, like the leads dashboard. Reads only, except that
+// free scans stuck open for hours are marked failed first (lib/scanJobs/closeStale).
 import { NextRequest, NextResponse } from 'next/server'
 import { groupJobs, isoOrNull, type JobRow, type JobView } from '@/lib/scanJobs/jobsView'
+import { closeStaleScans } from '@/lib/scanJobs/closeStale'
 
 /** Jobs hold real emails: never open without the key, previews included. */
 function allowed(key: string | null) {
@@ -95,6 +97,8 @@ export async function GET(req: NextRequest) {
   const limit = Number.isFinite(n) && n > 0 ? Math.min(n, MAX_LIMIT) : DEFAULT_LIMIT
   try {
     const sp = req.nextUrl.searchParams
+    // close scans stuck open for hours first, so none shows "running" for ever (no retry, no email, no credit)
+    await closeStaleScans().catch((e) => console.warn('[jobs] close stale failed', e))
     const rows = await loadRows(await client(), limit, { from: isoOrNull(sp.get('from')), to: isoOrNull(sp.get('to')) })
     return NextResponse.json({ jobs: applyFilter(groupJobs(rows, Date.now()), filter) })
   } catch (e) {
