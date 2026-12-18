@@ -10,6 +10,7 @@
 // newest from the folder listing. Supabase's CDN served stale copies of overwritten files for minutes.
 // Customer scans are never stored here.
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import { patchVersions } from './patch'
 import { noStoreFetch } from '@/lib/supabaseFetch'
 import type { Evidence, Tile } from '@/lib/scanV2/capture'
 import type { V2Row } from '@/lib/scanV2'
@@ -207,11 +208,41 @@ async function upload(store: Awaited<ReturnType<typeof bucket>>, path: string, d
 const KEEP_VERSIONS = 5
 
 /** Save a new version under `folder` (never overwrite), keep the last few. */
+// the time first (fixed width, so names sort in time order), then a random tail: two saves in the same
+// millisecond get two files instead of one silently replacing the other
+const versionName = () => `${String(Date.now()).padStart(15, '0')}-${Math.random().toString(36).slice(2, 8)}.json`
+
 async function writeVersion(store: Awaited<ReturnType<typeof bucket>>, folder: string, data: unknown) {
-  await upload(store, `${folder}/${String(Date.now()).padStart(15, '0')}.json`, data)
+  const name = versionName()
+  await upload(store, `${folder}/${name}`, data)
   const { data: files } = await store.list(folder, { limit: 100 })
   const old = (files || []).map((f) => f.name).filter((n) => n.endsWith('.json')).sort().reverse().slice(KEEP_VERSIONS)
   if (old.length) await store.remove(old.map((n) => `${folder}/${n}`)).catch(() => {})
+  return name
+}
+
+/** Change only some keys of a versioned map (see lib/lab/patch.ts). */
+async function patchVersioned<T>(folder: string, patch: Record<string, T | null>, legacy?: string): Promise<Record<string, T>> {
+  const store = await bucket()
+  const names = async () => ((await store.list(folder, { limit: 100 })).data || []).map((f) => f.name).filter((n) => n.endsWith('.json'))
+  return patchVersions<T>(
+    {
+      list: names,
+      read: async (name) => (name ? readJson<Record<string, T>>(`${folder}/${name}`) : legacy ? readJson<Record<string, T>>(legacy) : null),
+      write: (data) => writeVersion(store, folder, data),
+    },
+    patch,
+  )
+}
+
+export async function patchLabels(id: string, patch: Record<string, LabLabel | null>) {
+  return patchVersioned<LabLabel>(`labels/${safeId(id)}`, patch, `labels/${safeId(id)}.json`)
+}
+export async function patchNotes(id: string, patch: Record<string, string | null>) {
+  return patchVersioned<string>(`notes/${safeId(id)}`, patch)
+}
+export async function patchModes(id: string, patch: Record<string, LabelMode | null>) {
+  return patchVersioned<LabelMode>(`modes/${safeId(id)}`, patch)
 }
 
 /** The newest version under `folder`, or the legacy single file. */

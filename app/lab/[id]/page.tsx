@@ -83,6 +83,15 @@ export default function LabScan({ params }: { params: { id: string } }) {
   // ?queue=1&cp=rec…: label this one checkpoint across stores; each label moves on to the next store
   const [queue, setQueue] = useState<{ cp: string; left: number; total: number } | null>(null)
   const saveTimer = useRef<number>(0)
+  // the checkpoints changed on this page since the last save: the server writes only these (ticket 5), so a
+  // flag or dispute decided elsewhere meanwhile is not undone by this page's older copy
+  const dirty = useRef<Set<string>>(new Set())
+  const takeDirty = () => {
+    const d = Array.from(dirty.current)
+    dirty.current = new Set()
+    return d
+  }
+  const putBack = (d: string[]) => d.forEach((x) => dirty.current.add(x))
   // Unsure waits for its one-line reason (lib/lab/labelling.ts canSaveUnsure)
   const [asking, setAsking] = useState(false)
   const noteRef = useRef<HTMLTextAreaElement>(null)
@@ -130,12 +139,9 @@ export default function LabScan({ params }: { params: { id: string } }) {
     const q = new URLSearchParams(window.location.search)
     const k = q.get('key') || ''
     const c = q.get('compare') === '1' && !calibratingAs()
-    let m: LabelMode = q.get('mode') === 'blind' || calibratingAs() ? 'blind' : 'review'
-    if (!q.get('mode')) {
-      try {
-        if (localStorage.getItem('lab-mode') === 'blind') m = 'blind'
-      } catch {}
-    }
+    // Blind by default (ticket 5): label first, so the scanner's answer cannot pull the label toward it.
+    // Review is a choice for this visit only (?mode=review or the switch), never remembered.
+    const m: LabelMode = q.get('mode') === 'review' && !calibratingAs() ? 'review' : 'blind'
     setKey(k)
     if (q.get('queue') && q.get('cp')) {
       const qs = new URLSearchParams({ cp: q.get('cp')! })
@@ -188,13 +194,20 @@ export default function LabScan({ params }: { params: { id: string } }) {
       window.clearTimeout(saveTimer.current)
       setSaved('saving')
       saveTimer.current = window.setTimeout(() => {
+        const changed = takeDirty()
         fetch(api(`/lab/labels/${params.id}?${key ? `key=${encodeURIComponent(key)}` : ''}${asParam()}`), {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ labels: next, notes: nextNotes, modes: nextModes, timings: takeTimings() }),
+          body: JSON.stringify({ labels: next, notes: nextNotes, modes: nextModes, timings: takeTimings(), changed }),
         })
-          .then((r) => setSaved(r.ok ? 'saved' : 'error'))
-          .catch(() => setSaved('error'))
+          .then((r) => {
+            if (!r.ok) putBack(changed)
+            setSaved(r.ok ? 'saved' : 'error')
+          })
+          .catch(() => {
+            putBack(changed)
+            setSaved('error')
+          })
       }, 500)
     },
     [params.id, key],
@@ -205,6 +218,7 @@ export default function LabScan({ params }: { params: { id: string } }) {
       if (!cp || !scan) return
       const next = { ...labels, [cp.id]: label }
       const nextModes = { ...modes, [cp.id]: shown ? ('review' as const) : ('blind' as const) }
+      dirty.current.add(cp.id)
       setLabels(next)
       setModes(nextModes)
       setDisagree(false)
@@ -215,9 +229,13 @@ export default function LabScan({ params }: { params: { id: string } }) {
         setSaved('saving')
         // calibration (?as=) saves the second labeller's set, never Louis's
         const qk = `?${key ? `key=${encodeURIComponent(key)}` : ''}${asParam()}`
-        fetch(api(`/lab/labels/${params.id}${qk}`), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ labels: next, notes, modes: nextModes, timings: takeTimings() }) })
+        const changed = takeDirty()
+        fetch(api(`/lab/labels/${params.id}${qk}`), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ labels: next, notes, modes: nextModes, timings: takeTimings(), changed }) })
           .then(async (r) => {
-            if (!r.ok) throw new Error(String(r.status))
+            if (!r.ok) {
+              putBack(changed)
+              throw new Error(String(r.status))
+            }
             setSaved('saved')
             const qs = new URLSearchParams({ cp: queue.cp })
             if (key) qs.set('key', key)
@@ -238,6 +256,7 @@ export default function LabScan({ params }: { params: { id: string } }) {
     if (!cp) return
     const next = { ...notes, [cp.id]: text }
     setNotes(next)
+    dirty.current.add(cp.id)
     persist(labels, next, modes)
   }
 
@@ -292,9 +311,6 @@ export default function LabScan({ params }: { params: { id: string } }) {
   const q = key ? `?key=${encodeURIComponent(key)}` : ''
 
   const switchMode = (m: LabelMode) => {
-    try {
-      localStorage.setItem('lab-mode', m)
-    } catch {}
     setMode(m)
     if (m === 'review' && !scan?.answers) load(true, key, true)
   }

@@ -3,7 +3,7 @@
 // the scanner's answer, the current label and a saved suggestion (if any). Unlabelled stores with an
 // answer first, so every click teaches the scanner something.
 import { NextRequest, NextResponse } from 'next/server'
-import { getLabels, getModes, getSuggestions, getTestScan, imageUrls, labAllowed, labelQueue, listTestScans, saveLabels, saveModes, type LabLabel } from '@/lib/lab/store'
+import { getLabels, getModes, getSuggestions, getTestScan, imageUrls, labAllowed, labelQueue, listTestScans, patchLabels, patchModes, type LabLabel } from '@/lib/lab/store'
 import { pickImages } from '@/lib/lab/gridImages'
 import { minLabels } from '@/lib/lab/verdict'
 
@@ -72,14 +72,8 @@ export async function POST(req: NextRequest) {
   if (b.label != null && !['pass', 'fail', 'na', 'skip'].includes(b.label)) return NextResponse.json({ error: 'bad label' }, { status: 400 })
   const scan = await getTestScan(b.scan)
   if (!scan || !scan.checkpoints.some((c) => c.id === b.cp)) return NextResponse.json({ error: 'Scan or checkpoint not found' }, { status: 404 })
-  const [labels, modes] = await Promise.all([getLabels(scan.id), getModes(scan.id)])
-  if (b.label == null) {
-    delete labels[b.cp]
-    delete modes[b.cp]
-  } else {
-    labels[b.cp] = b.label as LabLabel
-    modes[b.cp] = 'review'
-  }
-  await Promise.all([saveLabels(scan.id, labels), saveModes(scan.id, modes)])
+  // only this checkpoint changes (ticket 5: a whole-map rewrite could drop a label saved at the same moment)
+  const set = b.label == null ? null : (b.label as LabLabel)
+  await Promise.all([patchLabels(scan.id, { [b.cp]: set }), patchModes(scan.id, { [b.cp]: set ? 'review' : null })])
   return NextResponse.json({ ok: true })
 }

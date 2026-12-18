@@ -7,12 +7,13 @@ import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '@/lib/base'
 
-type Dispute = { scan: string; url: string; source?: string; id: string; title: string; you: string; scanner: string; second: string; scannerReason: string; secondReason: string; kind: 'you-vs-both' | 'scanner-wrong' | 'second-wrong' | 'all-differ'; decided?: { winner: string; why: string } }
+type Dispute = { scan: string; url: string; source?: string; id: string; title: string; you: string; scanner: string; second: string; scannerReason: string; secondReason: string; kind: 'you-vs-both' | 'scanner-wrong' | 'second-wrong' | 'all-differ' | 'you-vs-scanner'; decided?: { winner: string; why: string } }
 const WORD: Record<string, string> = { pass: 'Pass', fail: 'Fail', na: 'Not relevant', unknown: "Couldn't check" }
 const KIND: Record<Dispute['kind'], { label: string; note: string }> = {
   'you-vs-both': { label: 'You against both judges', note: 'Both AIs agree and you don\'t: check your label, or the rule says something other than what you mean.' },
   'all-differ': { label: 'Everyone differs', note: 'Usually a rule that is unclear: worth rewriting.' },
   'scanner-wrong': { label: 'Scanner wrong, second judge right', note: 'The scanner is the odd one out: these are what to fix (rule, evidence or model).' },
+  'you-vs-scanner': { label: 'You against the scanner (no second opinion)', note: 'No second judge ran on these scans. Decide who is right; a second opinion is optional.' },
   'second-wrong': { label: 'Second judge wrong', note: 'You and the scanner agree. Nothing to fix in the scan; shows where the second judge is less reliable.' },
 }
 const WINNER: Record<string, string> = { you: 'you were right', scanner: 'scanner right', second: 'second judge right' }
@@ -31,7 +32,7 @@ function Decide({ d, k, onDone }: { d: Dispute; k: string; onDone: (winner: stri
   const opts: { w: 'you' | 'scanner' | 'second'; label: string; show: boolean }[] = [
     { w: 'you', label: 'I was right', show: true },
     { w: 'scanner', label: `Scanner right (${WORD[d.scanner] || d.scanner})`, show: d.scanner !== d.you },
-    { w: 'second', label: `Second judge right (${WORD[d.second] || d.second})`, show: d.second !== d.you && d.second !== d.scanner },
+    { w: 'second', label: `Second judge right (${WORD[d.second] || d.second})`, show: !!d.second && d.second !== d.you && d.second !== d.scanner },
   ]
   return (
     <div className="mt-1 flex flex-wrap items-center gap-2">
@@ -75,7 +76,7 @@ export default function Disputes() {
           <Link href={`/lab${q}`} className="text-sm text-[var(--text-muted)] hover:underline">← Lab</Link>
           <h1 className="font-[family-name:var(--font-display)] text-[32px] font-bold tracking-[-0.03em]">Disputes</h1>
           <p className="max-w-[720px] text-sm leading-relaxed text-[var(--text-muted)]">
-            Every labelled checkpoint where you, the scanner and the second judge don't all agree. Only scans with a second opinion count: get one from the lab home or from a scan's Compare view.
+            Every labelled checkpoint where you, the scanner and the second judge don't all agree. Scans without a second opinion still show where you and the scanner differ.
             {data && <> <b className="text-[var(--text)]">{data.confirmed}</b> labels confirmed by both judges, <b className="text-[var(--text)]">{data.disputes.length}</b> to look at.</>}
           </p>
         </header>
@@ -99,10 +100,10 @@ export default function Disputes() {
                   <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
                     <span className="min-w-0 flex-1 text-sm font-semibold">{d.title}</span>
                     <Link href={`/lab/${d.scan}${q}${q ? '&' : '?'}reveal=1#${d.id}`} className="text-sm text-[var(--text-muted)] underline">{host(d.url)}{d.source && d.source !== 'test' ? ` · ${d.source === 'report' ? 'paid report' : 'free scan'}` : ''}</Link>
-                    <span className="text-sm">you: <b>{WORD[d.you] || d.you}</b> · scanner: <b>{WORD[d.scanner] || d.scanner}</b> · second: <b>{WORD[d.second] || d.second}</b></span>
+                    <span className="text-sm">you: <b>{WORD[d.you] || d.you}</b> · scanner: <b>{WORD[d.scanner] || d.scanner}</b>{d.second && <> · second: <b>{WORD[d.second] || d.second}</b></>}</span>
                   </div>
                   <p className="text-sm leading-relaxed text-[var(--text-muted)]">Scanner: {d.scannerReason}</p>
-                  <p className="text-sm leading-relaxed text-[var(--text-muted)]">Second judge: {d.secondReason}</p>
+                  {d.second && <p className="text-sm leading-relaxed text-[var(--text-muted)]">Second judge: {d.secondReason}</p>}
                   <Decide d={d} k={key} onDone={(winner, why) => setData((x) => x && { ...x, disputes: x.disputes.map((y) => (y.scan === d.scan && y.id === d.id ? { ...y, decided: { winner, why } } : y)) })} />
                 </div>
               ))}

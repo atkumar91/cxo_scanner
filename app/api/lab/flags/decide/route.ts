@@ -4,7 +4,7 @@
 // The customer's comment never does: those notes feed the rule rewrites, and customer text is untrusted.
 import { NextRequest, NextResponse } from 'next/server'
 import { applyDecision, type FlagLabel } from '@/lib/lab/flagRules'
-import { addDecision, getFlag, getLabels, getModes, getNotes, getTestScan, labAllowed, saveFlag, saveLabels, saveModes, saveNotes, type LabLabel } from '@/lib/lab/store'
+import { addDecision, getFlag, getLabels, getTestScan, labAllowed, patchLabels, patchModes, patchNotes, saveFlag, type LabLabel } from '@/lib/lab/store'
 
 export const dynamic = 'force-dynamic'
 
@@ -21,11 +21,12 @@ export async function POST(req: NextRequest) {
     const labels = await getLabels(scan.id)
     const r = applyDecision(flag, labels, { verdict, label, why: b.why }, new Date().toISOString())
     if ('error' in r) return NextResponse.json({ error: r.error }, { status: 400 })
-    await saveLabels(scan.id, r.labels as Record<string, LabLabel>)
+    // only this checkpoint's label changes: a label saved elsewhere at the same moment is kept (ticket 5)
+    await patchLabels(scan.id, { [b.checkpoint]: ((r.labels as Record<string, LabLabel>)[b.checkpoint] ?? null) as LabLabel | null })
     if (r.label) {
-      await saveModes(scan.id, { ...(await getModes(scan.id)), [b.checkpoint]: 'review' })
+      await patchModes(scan.id, { [b.checkpoint]: 'review' })
       const why = r.flag.decision?.why
-      if (why) await saveNotes(scan.id, { ...(await getNotes(scan.id)), [b.checkpoint]: why })
+      if (why) await patchNotes(scan.id, { [b.checkpoint]: why })
       const a = scan.answers.find((x) => x.id === b.checkpoint)
       await addDecision(b.checkpoint, { scan: scan.id, url: scan.url, you: r.label, scanner: a?.answer || flag.answer, second: a?.second?.answer || '', winner: verdict === 'wrong' ? 'you' : 'scanner', answer: r.label, why: why || 'customer flag', at: r.flag.decision!.at })
     }
