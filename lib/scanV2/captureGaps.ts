@@ -6,6 +6,7 @@ export type GapArea = 'cart' | 'checkout'
 export type GapDevice = 'desktop' | 'mobile'
 export type GapCode =
   | 'password'
+  | 'guard_off'
   | 'blocked'
   | 'not_shopify'
   | 'sold_out'
@@ -39,6 +40,8 @@ type GapEvidence = {
 // first match wins: a password page also has "no checkout form", a bot wall also "refused"
 const RULES: [GapCode, RegExp][] = [
   ['password', /\/password\b/i],
+  // the order/payment block did not start, so checkout was not opened (never placed an order)
+  ['guard_off', /order guard could not start/i],
   ['blocked', /refused our automated|bot check|captcha|access denied|problem with (our|the) checkout/i],
   ['remote_down', /remote browser (unavailable|did not connect)/i],
   ['timeout', /took too long|did not load|time ?out|timed out/i],

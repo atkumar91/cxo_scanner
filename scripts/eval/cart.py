@@ -37,10 +37,11 @@ def reasons(d, error=None):
         return [f"scan failed: {error[:80]}"]
     return [f"{g['area']}/{g['device']}: {g['code']}" for g in (d or {}).get("captureGaps") or []]
 
-def scan(base, store, key):
+def scan(base, store, key, browserbase=True):
     t0 = time.time()
     try:
-        data = call(f"{base}/scan/api/lab/capture?{urllib.parse.urlencode({'key': key})}", {"url": store["url"]})
+        q = {"key": key, **({} if browserbase else {"browserbase": "0"})}
+        data = call(f"{base}/scan/api/lab/capture?{urllib.parse.urlencode(q)}", {"url": store["url"]})
         diag = data.get("diag") or {}
         return {**store, "seconds": round(time.time() - t0), "diag": {k: diag.get(k) for k in FIELDS}}
     except urllib.error.HTTPError as e:
@@ -87,6 +88,7 @@ def main():
     ap.add_argument("--compare", default="")
     ap.add_argument("--key", default=os.environ.get("LAB_KEY", ""), help="lab key (default: LAB_KEY)")
     ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--no-browserbase", action="store_true", help="free run: our browser only (cart steps; checkout mostly refused by Shopify)")
     ap.add_argument("--stores", default=os.path.join(HERE, "cart-stores.json"), help="store list (JSON: id, url, theme)")
     a = ap.parse_args()
     if a.selftest:
@@ -101,7 +103,7 @@ def main():
     print(f"{len(stores)} stores, {a.workers} at a time, against {a.base}", flush=True)
     out = []
     with cf.ThreadPoolExecutor(a.workers) as ex:
-        for r in ex.map(lambda s: scan(a.base, s, a.key), stores):
+        for r in ex.map(lambda s: scan(a.base, s, a.key, not a.no_browserbase), stores):
             print(f"  {r['id']:<20} {r['seconds']:>4}s {'good' if good(r.get('diag')) else 'bad'} {r.get('error','')[:80]}", flush=True)
             out.append(r)
     print()

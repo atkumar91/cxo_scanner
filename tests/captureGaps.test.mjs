@@ -118,3 +118,9 @@ test('mobile checkout keeps its own reason when desktop got in', () => {
   assert.equal(code(ev('our browser: bot check on the checkout'), 'checkout', 'mobile'), 'blocked')
   assert.equal(code(ev(undefined), 'checkout', 'mobile'), 'other')
 })
+
+test('checkout skipped because the order guard did not start: its own reason, never a picture', () => {
+  assert.equal(code(noCheckout('order guard could not start, checkout skipped'), 'checkout'), 'guard_off')
+  assert.equal(code(noCheckout('remote browser: order guard could not start, checkout skipped'), 'checkout'), 'guard_off')
+  assert.match(gapSentence('guard_off', 'checkout'), /could not open checkout/)
+})

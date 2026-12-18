@@ -38,11 +38,10 @@ function blockOrder(req: GuardedRequest): boolean {
  * GUARD_URL_PATTERNS for the same check; every other request runs untouched, so a busy server can't slow
  * the remote checkout down (whole-page interception would make each request wait for us).
  */
-async function guardOrders(page: Page) {
-  if (GUARDED.has(page)) return
-  GUARDED.add(page)
+async function guardOrders(page: Page): Promise<boolean> {
+  if (GUARDED.has(page)) return true
   const cdp = await page.createCDPSession().catch(() => null)
-  if (!cdp) return
+  if (!cdp) return false
   type Paused = { requestId: string; request: { url: string; method: string; postData?: string; postDataEntries?: { bytes?: string }[] } }
   cdp.on('Fetch.requestPaused', (e: Paused) => {
     const r = e.request
@@ -52,7 +51,10 @@ async function guardOrders(page: Page) {
       void cdp.send('Fetch.failRequest', { requestId: e.requestId, errorReason: 'BlockedByClient' }).catch(() => {})
     } else void cdp.send('Fetch.continueRequest', { requestId: e.requestId }).catch(() => {})
   })
-  await cdp.send('Fetch.enable', { patterns: GUARD_URL_PATTERNS.map((urlPattern) => ({ urlPattern, requestStage: 'Request' as const })) }).catch(() => {})
+  // on, or the caller is told: a checkout page without the order/payment block must never be opened
+  const on = await cdp.send('Fetch.enable', { patterns: GUARD_URL_PATTERNS.map((urlPattern) => ({ urlPattern, requestStage: 'Request' as const })) }).then(() => true, () => false)
+  if (on) GUARDED.add(page)
+  return on
 }
 
 export type Tile = { label: string; dataUrl: string }
@@ -4931,7 +4933,8 @@ async function cartPage(page: Page, device: 'desktop' | 'mobile', width: number,
  */
 async function checkoutStep(page: Page, device: 'desktop' | 'mobile', width: number, height: number, max: number, entry?: string, country?: string, fill = true): Promise<{ tiles: Tile[]; note?: string; text?: string; shippingNote?: string }> {
   const origin = entry ? new URL(entry).origin : new URL(page.url()).origin
-  await guardOrders(page)
+  // never place an order: no checkout at all when the order/payment block could not start
+  if (!(await guardOrders(page))) return { tiles: [], note: 'order guard could not start, checkout skipped' }
   // Shopify's checkout refuses obvious automation: look like the browser we are
   await page
     .evaluateOnNewDocument(() => {
@@ -5284,13 +5287,14 @@ function sweepStaleProfiles() {
 /** The capture answers by then (the API routes allow 300 s): what is still running is cut and kept as "took too long". */
 export const CAPTURE_BUDGET_MS = 270000
 
-export async function captureEvidence(rawUrl: string, opts: { extended?: boolean; remote?: boolean } = {}): Promise<Evidence> {
+/** `noRemote`: never use Browserbase (no retry there, checkout in our own browser), for free lab audits. */
+export async function captureEvidence(rawUrl: string, opts: { extended?: boolean; remote?: boolean; noRemote?: boolean } = {}): Promise<Evidence> {
   try {
     return await captureOnce(rawUrl, opts)
   } catch (e) {
     // bot protection (or a page that won't load) on our own browser: once more in Browserbase,
     // with its proxies, captcha solving and a real browser fingerprint. Normal stores never get here.
-    if (!opts.remote && e instanceof PageCheckError && (e.code === 'blocked' || e.code === 'unreachable') && process.env.BROWSERBASE_API_KEY && process.env.BROWSERBASE_PROJECT_ID) {
+    if (!opts.remote && !opts.noRemote && e instanceof PageCheckError && (e.code === 'blocked' || e.code === 'unreachable') && process.env.BROWSERBASE_API_KEY && process.env.BROWSERBASE_PROJECT_ID) {
       console.warn('[capture] retrying in Browserbase:', e.code, rawUrl)
       return captureOnce(rawUrl, { ...opts, remote: true })
     }
@@ -5342,7 +5346,7 @@ export async function switchToHome(page: Page, home: { country: string; currency
   return now === home.country
 }
 
-async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: boolean } = {}): Promise<Evidence> {
+async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: boolean; noRemote?: boolean } = {}): Promise<Evidence> {
   const t0 = Date.now()
   // whatever a slow store still runs at this point is cut, so the scan answers inside the 300 s function
   // limit with what it has (nuori, 17 Dec: past 300 s the platform killed the capture and every picture was lost)
@@ -5733,7 +5737,7 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
     // when our add-to-cart click failed (bundle widgets, custom buttons), checkout can still be reached from
     // the product's own data: its first available variant, through the cart permalink
     let remoteOrigin = new URL(desktop.url()).origin
-    let remoteItems = opts.extended && process.env.BROWSERBASE_API_KEY && /\/products\//.test(new URL(finalUrl).pathname)
+    let remoteItems = opts.extended && !opts.noRemote && process.env.BROWSERBASE_API_KEY && /\/products\//.test(new URL(finalUrl).pathname)
       ? await cartItems(desktop).then(async (items) => (items.length ? items : await firstVariant(desktop, new URL(finalUrl).pathname)))
       : null
     // headless storefront: the cart link on its Shopify domain, with a variant named in the page
