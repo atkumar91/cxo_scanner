@@ -34,8 +34,9 @@ async function listQuiet(now: number): Promise<SweepJob[]> {
   return (data as SweepJob[]) || []
 }
 
-/** Start the second run in its own function; the cron doesn't wait for the scan. */
-async function startRetry(id: string): Promise<boolean> {
+/** Start the second run in its own function; the caller doesn't wait for the scan. Also used by the scan
+ *  page's failure report and the server takeover ("retry once, then alert"). */
+export async function startRetry(id: string): Promise<boolean> {
   const r = await fetch(`${selfOrigin()}/scan/api/scan/retry`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-report-key': internalKey() }, body: JSON.stringify({ id }) }).catch(() => null)
   return Boolean(r && r.ok)
 }

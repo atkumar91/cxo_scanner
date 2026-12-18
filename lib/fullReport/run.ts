@@ -7,7 +7,7 @@
 import { createClient as createStuckClient, type SupabaseClient as StuckClient } from '@supabase/supabase-js'
 import { noStoreFetch as stuckFetch } from '@/lib/supabaseFetch'
 import { createHash, randomUUID } from 'crypto'
-import { completeJob, createJob, failJob, getJob, listJobsByPrefix, markEmailed, saveSnapshot, setJobUrl, setStep, type ScanJob, type ScanSnapshot } from '@/lib/scanJobs/store'
+import { claimRetry, completeJob, createJob, failJob, getJob, listJobsByPrefix, markEmailed, saveSnapshot, setJobUrl, setStep, type ScanJob, type ScanSnapshot } from '@/lib/scanJobs/store'
 import { getConversionCheckpointRules } from '@/lib/conversionCheckpoints/getCheckpointRules'
 import { saveImage, signedUrls, type ReportImage } from './images'
 import { visionPins } from './visionPins'
@@ -20,6 +20,8 @@ import { ALERT_TO, failAndAlert } from '@/lib/scanJobs/alert'
 import { isTestAlert } from '@/lib/scanJobs/alertCore'
 import { firstLinkedProduct, pickReportPages, type ReportPageKey } from './pages'
 import type { CaptureGap } from '@/lib/scanV2/captureGaps'
+import { isJobStep } from '@/lib/scanJobs/steps'
+import { stuckPagePlan } from '@/lib/scanJobs/sweepRules'
 
 const api = (p: string) => `${selfOrigin()}/scan/api${p}`
 const AREA_ORDER: ReportPageKey[] = ['homepage', 'category', 'product']
@@ -310,13 +312,20 @@ export async function sweepStuckReports(): Promise<string[]> {
   const out: string[] = []
   const quiet = new Date(Date.now() - 8 * 60_000).toISOString()
   const since = new Date(Date.now() - 2 * 24 * 3600_000).toISOString()
-  const { data, error } = await stuckDb().from('scan_jobs').select('id,scan_id,status,updated_at')
+  // `*`, not a column list: `attempts` and `step` only exist once supabase/scan_jobs_reliability.sql is run
+  const { data, error } = await stuckDb().from('scan_jobs').select('*')
     .like('scan_id', 'report_%').in('status', ['running', 'server']).lt('updated_at', quiet).gte('created_at', since).limit(200)
   if (error) throw new Error(error.message)
   const parents = new Set<string>()
-  for (const j of (data || []) as { id: string; scan_id: string }[]) {
+  for (const j of (data || []) as ScanJob[]) {
     if (j.scan_id.includes('__')) {
-      await failJob(j.id, 'timed out (no answer for 8 minutes)')
+      // retry once, then fail (Ticket 2, point 6): the page runs again in its own function; the report waits
+      // for it (finalize closes only when no page is open). Its next timeout fails it.
+      if (stuckPagePlan(j) === 'retry' && (await retryPage(j, quiet))) {
+        out.push(`page ${j.scan_id} timed out, running it once more`)
+        continue
+      }
+      await failJob(j.id, `timed out (no answer for 8 minutes${(j.attempts || 0) > 0 ? ', after a retry' : ''})`, isJobStep(j.step) ? j.step : 'capture')
       parents.add(j.scan_id.split('__')[0])
       out.push(`page ${j.scan_id} timed out`)
     } else parents.add(j.scan_id)
@@ -336,6 +345,20 @@ export async function sweepStuckReports(): Promise<string[]> {
     out.push(`report ${p} closed`)
   }
   return out
+}
+
+/** Claim a timed-out report page for its one retry (attempts + 1) and start it again. False: fail it as before
+ *  (claimed by another sweep, no `attempts` column because the migration is not run, or the start failed). */
+async function retryPage(j: ScanJob, quietBefore: string): Promise<boolean> {
+  try {
+    const claimed = await claimRetry({ id: j.id, status: j.status, attempts: j.attempts }, 'running', quietBefore)
+    if (!claimed) return false
+    const r = await fetch(api('/report/page'), { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-report-key': internalKey() }, body: JSON.stringify({ id: j.id }) }).catch(() => null)
+    return Boolean(r && r.ok)
+  } catch (e) {
+    console.warn('[report] page retry not possible, failing it:', j.scan_id, e instanceof Error ? e.message : String(e))
+    return false
+  }
 }
 
 let stuckClient: StuckClient | null = null

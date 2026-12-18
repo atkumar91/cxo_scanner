@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { failRunningJob, getJob } from '@/lib/scanJobs/store'
 import { alertFailure } from '@/lib/scanJobs/alert'
 import { browserFail } from '@/lib/scanJobs/browserFail'
+import { retryInstead } from '@/lib/scanJobs/retryOnce'
 
 export const runtime = 'nodejs'
 export const maxDuration = 30
@@ -17,6 +18,9 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
   if (!job) return NextResponse.json({ ok: false }, { status: 404 })
   const f = browserFail(job, body)
   if (!f) return NextResponse.json({ ok: true, failed: false })
+  // a failure on our side (network, time limit, browser): the server runs the scan once more first, and only
+  // that run's failure alerts (Ticket 2, point 6). Store-caused failures (bad URL, password) fail + alert now.
+  if (await retryInstead(job, f.error)) return NextResponse.json({ ok: true, failed: false, retrying: true })
   const failed = await failRunningJob(job.id, f.error, f.step).catch(() => null)
   if (!failed) return NextResponse.json({ ok: true, failed: false })
   await alertFailure({ ...failed, step: f.step }, { step: f.step, error: f.error })

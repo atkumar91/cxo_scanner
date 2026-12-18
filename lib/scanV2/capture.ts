@@ -5392,12 +5392,17 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
       await desktop.setCookie(...cookies).catch(() => {})
     }
     mark('launch')
-    let res = await open(desktop, rawUrl).catch((e) => {
+    // the parts of desktopOpen, on their own (they don't move the step clock): first load, country switch, reload
+    const part = async <T,>(name: string, p: Promise<T>) => { const s = Date.now(); try { return await p } finally { stages[name] = Date.now() - s } }
+    let res = await part('open.first', open(desktop, rawUrl)).catch((e) => {
       throw new PageCheckError('unreachable', `We couldn't open this page (${String(e?.message || e).slice(0, 80)}).`)
     })
     // a geo redirect to another country's folder anyway (an app, not Shopify): back to the home page once
     if (home) {
-      if (await switchToHome(desktop, home, rawUrl)) res = (await open(desktop, rawUrl).catch(() => res)) ?? res
+      // the country form already brings the page back and waits for it to settle (switchToHome): only the
+      // delayed scripts still need waking up there. A second full load cost 8 to 9 s (Ticket 2, slow scans:
+      // nuori, skinlovers, doreandrose, loopearplugs, 18 Dec). `res` stays the first load's answer: same page.
+      if (await part('open.switch', switchToHome(desktop, home, rawUrl))) await part('open.reload', runDelayedScripts(desktop)).catch(() => {})
       const back = homeUrl(desktop.url(), home.country)
       if (back !== desktop.url()) {
         console.log(`[capture] redirected to ${desktop.url()}, back to ${back}`)

@@ -85,3 +85,29 @@ export function staleFail(job: SweepJob, now: number): string | null {
   const action = sweepAction(job, now)
   return action.kind === 'fail' && !action.alert ? action.error : null
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// "Retry once, then alert" (Ticket 2, point 6) for failures that are reported, not found stuck: the scan page's
+// error (POST /api/scan/job/[id]/fail), a failed server takeover (./takeover) and a report page that timed out.
+
+/** Caused by the store or the link: a second run can't fix it, and would only delay the alert. */
+const FINAL_FAILURE = /blocks automated visits|password-protected|page not found|redirects away from the product|ERR_NAME_NOT_RESOLVED|ERR_INVALID_URL|invalid url|checkpoints 404|no checkpoints/i
+/** On our side (network, time limit, browser): worth one more run. */
+const TRANSIENT_FAILURE = /failed to fetch|networkerror|network error|load failed|fetch failed|socket hang up|ECONNRESET|ETIMEDOUT|time ?out|timed out|FUNCTION_INVOCATION|\b50[234]\b|bad gateway|gateway|target closed|session closed|connection closed|browser (has )?disconnected/i
+
+/** True when one more run can fix this failure; an unknown error counts as final (alert now, as before). */
+export function isTransientFailure(error: string | null | undefined): boolean {
+  const e = String(error || '')
+  if (!e || FINAL_FAILURE.test(e)) return false
+  return TRANSIENT_FAILURE.test(e)
+}
+
+/** A reported failure: run the scan once more (failure on our side, not retried yet), or fail and alert. */
+export function failurePlan(job: { attempts?: number | null }, error: string | null | undefined): 'retry' | 'fail' {
+  return (job.attempts || 0) < MAX_RETRIES && isTransientFailure(error) ? 'retry' : 'fail'
+}
+
+/** A report page with no answer for 8 minutes (its function died): run it once more, then fail it. */
+export function stuckPagePlan(page: { attempts?: number | null }): 'retry' | 'fail' {
+  return (page.attempts || 0) < MAX_RETRIES ? 'retry' : 'fail'
+}

@@ -13,7 +13,8 @@ export const maxDuration = 300
 
 export async function POST(req: NextRequest) {
   if (!labAllowed(req.nextUrl.searchParams.get('key'))) return NextResponse.json({ error: 'Not allowed' }, { status: 403 })
-  const { url } = (await req.json().catch(() => ({}))) as { url?: string }
+  // free: the free scan's capture instead of the paid report's (Ticket 2, slow free scans), still with no AI
+  const { url, free } = (await req.json().catch(() => ({}))) as { url?: string; free?: boolean }
   // ?browserbase=0: our own browser only, no paid Browserbase sessions (free cart audit; checkout mostly refused)
   const noRemote = req.nextUrl.searchParams.get('browserbase') === '0'
   let u: URL
@@ -21,8 +22,10 @@ export async function POST(req: NextRequest) {
   if (!/^https?:$/.test(u.protocol)) return NextResponse.json({ error: 'url is required' }, { status: 400 })
   const t0 = Date.now()
   try {
-    const ev = await captureEvidence(u.toString(), { extended: true, noRemote })
-    return NextResponse.json({ diag: captureSummary(ev), seconds: Math.round((Date.now() - t0) / 1000) })
+    const ev = await captureEvidence(u.toString(), { extended: !free, noRemote })
+    // where the time went, per capture step (ms): which step makes a scan slow
+    const stageMs = (ev.facts as { stageMs?: Record<string, number> } | undefined)?.stageMs ?? null
+    return NextResponse.json({ diag: captureSummary(ev), seconds: Math.round((Date.now() - t0) / 1000), stageMs })
   } catch (e) {
     if (e instanceof PageCheckError) return NextResponse.json({ error: e.message, code: e.code }, { status: 422 })
     console.error('[lab/capture]', u.toString(), e)

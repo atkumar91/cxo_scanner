@@ -137,14 +137,24 @@ export async function markEmailed(id: string): Promise<boolean> {
 }
 
 let alertedColumnMissing = false
+/** Jobs this server instance already alerted on without the column: no second alert from the same instance
+ *  (other instances can't see it: only the column makes "once" hold everywhere). */
+const alertedHere = new Set<string>()
+const onceHere = (id: string) => {
+  if (alertedHere.has(id)) return false
+  if (alertedHere.size > 5000) alertedHere.clear()
+  alertedHere.add(id)
+  return true
+}
 
 /**
  * Claim the one failure alert for this job: true the first time only (scan_jobs.alerted_at).
  * Doesn't touch updated_at (the stuck-job sweeper reads it). Without the column (migration not run)
- * or on a database error it logs and returns true: an alert sent twice beats an alert never sent.
+ * or on a database error it logs and returns true once per job and server instance: an alert sent twice
+ * beats an alert never sent, but the same instance never repeats one.
  */
 export async function markAlerted(id: string): Promise<boolean> {
-  if (alertedColumnMissing) return true
+  if (alertedColumnMissing) return onceHere(id)
   try {
     const { data, error } = await db().from(T).update({ alerted_at: new Date().toISOString() }).eq('id', id).is('alerted_at', null).select('id').maybeSingle()
     if (!error) return Boolean(data)
@@ -155,7 +165,7 @@ export async function markAlerted(id: string): Promise<boolean> {
   } catch (e) {
     console.warn(`[scan-job] alert claim failed ${id}: ${e instanceof Error ? e.message : String(e)}`)
   }
-  return true
+  return onceHere(id)
 }
 
 /**
