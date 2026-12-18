@@ -1,0 +1,181 @@
+{
+ "base": "https://cxo-scanner-git-staging-cxo-studio.vercel.app",
+ "stamp": "202612181203",
+ "stores": [
+  {
+   "id": "ecoalf",
+   "url": "https://ecoalf.com/products/cale-t-shirt-woman-asteroid-aw25",
+   "theme": "Horizon (Dawn family)",
+   "seconds": 159,
+   "diag": {
+    "cartView": true,
+    "mobileCartView": false,
+    "cartPage": 1,
+    "mobileCartPage": 2,
+    "checkout": 0,
+    "mobileCheckout": 0,
+    "cartKind": "drawer",
+    "cart": "one item added, cart now holds 1; the cart icon now shows \"1\"",
+    "checkoutNote": "our browser: no checkout form found (/checkouts/cn/hWNKQYkvpolNewel0xbCvy43/es-es); page says: Hubo un problema con nuestra pantalla de pago Actualiza esta p\u00e1gina o int\u00e9ntalo de nuevo en unos minutos Actualizar la p\u00e1gina Identificaci\u00f3n de solicitud: a6be0",
+    "checkoutShippingNote": null,
+    "cartPageNote": null,
+    "mobileCartPageNote": null,
+    "mobileCheckoutNote": null,
+    "captureGaps": [
+     {
+      "area": "checkout",
+      "device": "desktop",
+      "code": "no_form",
+      "note": "our browser: no checkout form found (/checkouts/cn/hWNKQYkvpolNewel0xbCvy43/es-es); page says: Hubo un problema con nuestra pantalla de pago Actualiza esta p\u00e1gina o int\u00e9ntalo de nuevo en unos minutos Actualizar la p\u00e1gina Identificaci\u00f3n de solicitud: a6be0"
+     },
+     {
+      "area": "checkout",
+      "device": "mobile",
+      "code": "no_form",
+      "note": "our browser: no checkout form found (/checkouts/cn/hWNKQYkvpolNewel0xbCvy43/es-es); page says: Hubo un problema con nuestra pantalla de pago Actualiza esta p\u00e1gina o int\u00e9ntalo de nuevo en unos minutos Actualizar la p\u00e1gina Identificaci\u00f3n de solicitud: a6be0"
+     }
+    ]
+   }
+  },
+  {
+   "id": "snocks",
+   "url": "https://snocks.com/products/ripp-tanktop-damen",
+   "theme": "Prestige-based (theme store id 855)",
+   "seconds": 273,
+   "diag": {
+    "cartView": true,
+    "mobileCartView": false,
+    "cartPage": 1,
+    "mobileCartPage": 0,
+    "checkout": 0,
+    "mobileCheckout": 0,
+    "cartKind": "drawer",
+    "cart": "one item added, cart now holds 1; the cart icon now shows \"1\"",
+    "checkoutNote": "our browser: no checkout form found (/checkouts/cn/hWNKQYfmmDKC4LciSOQBa12p/de-de); page says: Es gab ein Problem mit unserem Checkout Aktualisiere diese Seite oder versuche es in ein paar Minuten noch einmal Seite neu laden Anfrage-ID: a6be089b4d923667",
+    "checkoutShippingNote": null,
+    "cartPageNote": null,
+    "mobileCartPageNote": "mobile visit took too long (scan time limit reached)",
+    "mobileCheckoutNote": "mobile visit took too long (scan time limit reached)",
+    "captureGaps": [
+     {
+      "area": "cart",
+      "device": "mobile",
+      "code": "timeout",
+      "note": "one item added, cart now holds 1; the cart icon now shows \"1\"; mobile visit took too long (scan time limit reached)"
+     },
+     {
+      "area": "checkout",
+      "device": "desktop",
+      "code": "no_form",
+      "note": "our browser: no checkout form found (/checkouts/cn/hWNKQYfmmDKC4LciSOQBa12p/de-de); page says: Es gab ein Problem mit unserem Checkout Aktualisiere diese Seite oder versuche es in ein paar Minuten noch einmal Seite neu laden Anfrage-ID: a6be089b4d923667"
+     },
+     {
+      "area": "checkout",
+      "device": "mobile",
+      "code": "no_form",
+      "note": "our browser: no checkout form found (/checkouts/cn/hWNKQYfmmDKC4LciSOQBa12p/de-de); page says: Es gab ein Problem mit unserem Checkout Aktualisiere diese Seite oder versuche es in ein paar Minuten noch einmal Seite neu laden Anfrage-ID: a6be089b4d923667"
+     }
+    ]
+   }
+  },
+  {
+   "id": "beardbrand",
+   "url": "https://beardbrand.com/products/bold-fortune-classic-beard-bundle",
+   "theme": "Split",
+   "seconds": 202,
+   "diag": {
+    "cartView": false,
+    "mobileCartView": false,
+    "cartPage": 1,
+    "mobileCartPage": 2,
+    "checkout": 2,
+    "mobileCheckout": 3,
+    "cartKind": "none",
+    "cart": "one item added, cart now holds 1; the cart icon now shows \"1\"",
+    "checkoutNote": null,
+    "checkoutShippingNote": null,
+    "cartPageNote": null,
+    "mobileCartPageNote": null,
+    "mobileCheckoutNote": null,
+    "captureGaps": []
+   }
+  },
+  {
+   "id": "nuori",
+   "url": "https://nuori.com/products/the-at-home-facial-kit",
+   "theme": "Vessel",
+   "seconds": 301,
+   "error": "504 An error occurred with your deployment\n\nFUNCTION_INVOCATION_TIMEOUT\n\nbom1::h49ps-1797595662177-8b805582f138\n"
+  },
+  {
+   "id": "helmboots",
+   "url": "https://helmboots.com/products/the-knox-black",
+   "theme": "Nimbus",
+   "seconds": 221,
+   "diag": {
+    "cartView": true,
+    "mobileCartView": true,
+    "cartPage": 1,
+    "mobileCartPage": 2,
+    "checkout": 0,
+    "mobileCheckout": 0,
+    "cartKind": "drawer",
+    "cart": "one item added, cart now holds 1; the cart icon now shows \"1\"",
+    "checkoutNote": "our browser: took too long (scan time limit reached)",
+    "checkoutShippingNote": null,
+    "cartPageNote": null,
+    "mobileCartPageNote": null,
+    "mobileCheckoutNote": null,
+    "captureGaps": [
+     {
+      "area": "checkout",
+      "device": "desktop",
+      "code": "timeout",
+      "note": "our browser: took too long (scan time limit reached)"
+     },
+     {
+      "area": "checkout",
+      "device": "mobile",
+      "code": "timeout",
+      "note": "our browser: took too long (scan time limit reached)"
+     }
+    ]
+   }
+  },
+  {
+   "id": "esteden",
+   "url": "https://esteden.be/products/mobitec-rennes-table-rennes-hetre-chene-ou-noyer-sans-allonge",
+   "theme": "Ecomus",
+   "seconds": 172,
+   "diag": {
+    "cartView": true,
+    "mobileCartView": true,
+    "cartPage": 1,
+    "mobileCartPage": 2,
+    "checkout": 0,
+    "mobileCheckout": 0,
+    "cartKind": "drawer",
+    "cart": "one item added, cart now holds 1; the cart icon now shows \"1\"",
+    "checkoutNote": "our browser: no checkout form found (/checkouts/cn/hWNKQZjN81AEvei6GUgHMqu3/fr-be); page says: Un probl\u00e8me est survenu avec notre syst\u00e8me de paiement Actualisez cette page ou r\u00e9essayez dans quelques minutes Actualiser la page ID de la demande : a6be15f4ec",
+    "checkoutShippingNote": null,
+    "cartPageNote": null,
+    "mobileCartPageNote": null,
+    "mobileCheckoutNote": null,
+    "captureGaps": [
+     {
+      "area": "checkout",
+      "device": "desktop",
+      "code": "no_form",
+      "note": "our browser: no checkout form found (/checkouts/cn/hWNKQZjN81AEvei6GUgHMqu3/fr-be); page says: Un probl\u00e8me est survenu avec notre syst\u00e8me de paiement Actualisez cette page ou r\u00e9essayez dans quelques minutes Actualiser la page ID de la demande : a6be15f4ec"
+     },
+     {
+      "area": "checkout",
+      "device": "mobile",
+      "code": "no_form",
+      "note": "our browser: no checkout form found (/checkouts/cn/hWNKQZjN81AEvei6GUgHMqu3/fr-be); page says: Un probl\u00e8me est survenu avec notre syst\u00e8me de paiement Actualisez cette page ou r\u00e9essayez dans quelques minutes Actualiser la page ID de la demande : a6be15f4ec"
+     }
+    ]
+   }
+  }
+ ]
+}

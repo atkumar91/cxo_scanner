@@ -12,8 +12,10 @@ Read this, then the plan. Everything below is also in git except the local progr
 > **Update 2026-12-18 (staging `f1f3b85`).** Safety: the order guard no longer switches off silently (checkout
 > is skipped with reason `guard_off` instead; safety spec §7). Audit: a free mode without Browserbase
 > (`cart.py --no-browserbase`) and its first run, 9/20 stores with a cart on both devices, 6 stores past
-> Vercel's 300 s limit with no result (audit spec §5 and §9). Next: fix those time-outs; one Browserbase run for
-> the checkout part once the Browserbase plan is checked.
+> Vercel's 300 s limit with no result (audit spec §5 and §9). Same day (`8a0230c`): own-browser checkout and the
+> phone visit capped, 5 of the 6 now answer; **13/20 stores with a cart on both devices**, 1/20 fully good
+> (audit spec §9.1). Next: nuori (slow before checkout; needs per-step timing); one Browserbase run for the
+> checkout part once the Browserbase plan is checked.
 
 ## 1. Status in one paragraph
 
