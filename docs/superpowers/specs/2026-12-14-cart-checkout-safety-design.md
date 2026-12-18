@@ -116,3 +116,20 @@ Still open:
 
 - The comment on `checkoutStep` (`capture.ts:2626`) says "We never type anything", but `revealShipping`
   types a public address on desktop. The wiring in §3.2 item 3 rewrites that comment.
+
+## 7. Update 2026-12-18: the guard can no longer switch off silently
+
+Found in review: `guardOrders` (the order/payment block for pages that never ran `prepare`, such as the
+Browserbase checkout) swallowed a failure of `Fetch.enable`. The page was then marked as guarded and the
+checkout opened with **no** order/payment block.
+
+Fixed on `staging` in `f1f3b85` (`lib/scanV2/capture.ts`):
+
+- `guardOrders(page)` returns `true` only when the block is on: the page already ran `prepare`, or
+  `Fetch.enable` succeeded. The page is added to `GUARDED` only then.
+- `checkoutStep` calls it first and, on `false`, returns no screenshot with the note
+  `order guard could not start, checkout skipped`. It never opens checkout unprotected.
+- Every checkout (our browser, Browserbase desktop and mobile) goes through `checkoutStep`, so all of them
+  are covered.
+- The note maps to the reason code `guard_off` (reasons spec, §6). Test:
+  `tests/captureGaps.test.mjs` ("checkout skipped because the order guard did not start").

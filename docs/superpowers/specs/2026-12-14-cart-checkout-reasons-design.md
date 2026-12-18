@@ -138,3 +138,16 @@ French: the report has `locale`. Ship English first; the French strings are list
 2. Password stores: today the whole product page fails before any cart step (`plainReason` says "blocked our
    scan … password page"). Should the report offer be hidden for them earlier, in
    `lib/fullReport/eligible.ts`? (A one-line `/password` redirect check.)
+
+## 6. Update 2026-12-18: new code `guard_off`
+
+Added on `staging` in `f1f3b85`:
+
+```ts
+  | 'guard_off'       // the order/payment block did not start, so checkout was not opened (safety spec §7)
+```
+
+- Rule: `/order guard could not start/i`, checked right after `password` (before `blocked`), so a
+  `remote browser: …` prefix still maps to it.
+- Customer sentence: the default one ("Our scan could not open checkout on your store this time…").
+- Test: `tests/captureGaps.test.mjs`.

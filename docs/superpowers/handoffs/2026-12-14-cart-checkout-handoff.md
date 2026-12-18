@@ -9,6 +9,12 @@ Read this, then the plan. Everything below is also in git except the local progr
 
 **Visual overview:** `docs/superpowers/diagrams/2026-12-14-cart-checkout.html` (open it in a browser: the whole flow and one diagram per task, drawn with Mermaid).
 
+> **Update 2026-12-18 (staging `f1f3b85`).** Safety: the order guard no longer switches off silently (checkout
+> is skipped with reason `guard_off` instead; safety spec §7). Audit: a free mode without Browserbase
+> (`cart.py --no-browserbase`) and its first run, 9/20 stores with a cart on both devices, 6 stores past
+> Vercel's 300 s limit with no result (audit spec §5 and §9). Next: fix those time-outs; one Browserbase run for
+> the checkout part once the Browserbase plan is checked.
+
 ## 1. Status in one paragraph
 
 Tasks 1–8 of the plan are built, tested offline, reviewed by a fresh reviewer, and the review's Important

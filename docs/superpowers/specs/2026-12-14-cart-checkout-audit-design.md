@@ -113,6 +113,14 @@ The `theme` field comes from `Shopify.theme.name` on the page, read once by hand
   Frankfurt IP: bot walls can differ.
 - **On the branch's Vercel preview** for the numbers that count, since that is what production runs.
   Baseline and final runs are both taken there.
+- **Free run, no Browserbase** (added 2026-12-18, `f1f3b85`): `POST /scan/api/lab/capture?browserbase=0`, or
+  `python3 scripts/eval/cart.py --base <deployment> --no-browserbase`. Our own browser only: no Browserbase
+  session, no retry there, checkout tried in our browser. Measures the cart steps for free; Shopify refuses most
+  checkouts in our browser, so the "18 of 20" target cannot be judged from it.
+- **Not on a laptop**: on 2026-12-18 Shopify's bot check ("Verify your browser", 403) refused the scanner's
+  browser from a laptop for 4 of 5 stores tried, while a plain visit got the page. Run audits on a deployment.
+- On macOS, Python may lack its certificate list (`CERTIFICATE_VERIFY_FAILED`): run with
+  `SSL_CERT_FILE=/etc/ssl/cert.pem`.
 
 ## 6. How we know it works
 
@@ -134,3 +142,24 @@ The `theme` field comes from `Shopify.theme.name` on the page, read once by hand
 - `package.json` has `"test": "node --test tests/*.test.mjs"` and `lib/fullReport/unchecked.ts` /
   `lib/scanJobs/steps.ts` name `tests/unchecked.test.mjs` / `tests/steps.test.mjs`, but there is no
   `tests/` folder on `main` or `staging`. The reasons and safety specs add the first test files.
+
+## 9. First free run, 2026-12-18 (staging `f1f3b85`, `--no-browserbase`)
+
+Run file: `scripts/eval/runs/cart-202612181108.json`. No OpenRouter, no Browserbase.
+
+| Result | Stores |
+|---|---|
+| Cart on desktop **and** mobile | 9/20: gigi-store, brightland, cafedesguerriers, packagefreeshop, cornhole, kettleandfire, partakefoods, ohpolly, yellowleafhammocks |
+| Cart on desktop only | 2: brooklinen (mobile timeout), thesill (mobile cart not opened) |
+| No result: the request hit Vercel's 300 s limit (504 `FUNCTION_INVOCATION_TIMEOUT`) | 6: ecoalf, snocks, beardbrand, nuori, helmboots, esteden |
+| Blocked at the product page (no Browserbase retry in this mode) | 2: tiege, tiptoe |
+| Cart is not Shopify's | 1: gymshark |
+| Checkout in our browser | desktop on 3 (brooklinen, cornhole, partakefoods), mobile on 0; the rest `blocked` or `no_form` |
+
+`good` (cart + checkout on both devices): 0/20, as expected without Browserbase.
+
+**Found, to fix next:** the capture should answer by `CAPTURE_BUDGET_MS` (270 s), but 6 stores ran past the
+route's 300 s and returned nothing, not even the cart part. A slow store must still return what it got.
+
+**Still needed for "Done when":** one run with Browserbase (about 20–40 sessions, 1–2 browser hours,
+0.6–1.3 GB of proxy traffic). Check the Browserbase plan first: proxy use was already 4.78 GB this period.
