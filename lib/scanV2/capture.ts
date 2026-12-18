@@ -57,7 +57,11 @@ async function guardOrders(page: Page): Promise<boolean> {
   return on
 }
 
-export type Tile = { label: string; dataUrl: string }
+/** Where a part of the page sits inside one screenshot, as fractions of the image (0 = top / left edge). */
+export type TileArea = { x: number; y: number; w: number; h: number }
+/** Page parts the lab can zoom into, named like judge.ts's PLACES. */
+export const ZOOM_AREAS = ['Header', 'Buy box', 'Gallery', 'Footer'] as const
+export type Tile = { label: string; dataUrl: string; /** the page parts this screenshot shows (lab zoom, ticket 5) */ areas?: Partial<Record<(typeof ZOOM_AREAS)[number], TileArea>> }
 export type Evidence = {
   url: string
   finalUrl: string
@@ -1106,6 +1110,99 @@ async function toTop(page: Page) {
     .catch(() => {})
 }
 
+/**
+ * The page parts inside one screenshot that starts `top` px down the page and is `height` px tall. Read just
+ * after the shot, so lazy content that loaded on the way down is where the picture shows it. Best effort: a
+ * part not found, or barely in the shot, is left out. The lab zooms into these (ticket 5); the AI never sees them.
+ */
+async function tileAreas(page: Page, top: number, height: number): Promise<Tile['areas'] | undefined> {
+  const found = (await page
+    .evaluate(() => {
+      const vw = window.innerWidth
+      const Y = window.scrollY
+      type B = { top: number; bottom: number; left: number; right: number }
+      const rect = (el: Element) => el.getBoundingClientRect()
+      const box = (el: Element | null): B | null => {
+        if (!el) return null
+        const r = rect(el)
+        return r.width < 40 || r.height < 20 ? null : { top: r.top + Y, bottom: r.bottom + Y, left: Math.max(0, r.left), right: Math.min(vw, r.right) }
+      }
+      const visible = (el: Element) => {
+        const r = rect(el)
+        const st = getComputedStyle(el)
+        return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity) > 0.1
+      }
+      // menus, drawers and pop-ups are not the page's parts (brightland.co's menu holds big pictures)
+      const aside = (el: Element) => !!el.closest('nav, [role="dialog"], [aria-modal="true"], [class*="drawer" i], [class*="menu" i], [class*="modal" i], [class*="popup" i], [id*="menu" i]')
+      const span = (bs: (B | null)[]) => {
+        const ok = bs.filter((b): b is B => !!b)
+        return ok.length ? { top: Math.min(...ok.map((b) => b.top)), bottom: Math.max(...ok.map((b) => b.bottom)), left: Math.min(...ok.map((b) => b.left)), right: Math.max(...ok.map((b) => b.right)) } : null
+      }
+
+      // Header: the full-width blocks at the very top (announcement bar included). Some themes leave <header>
+      // empty and draw a fixed div (tentree.com), so any "header"/"announcement" block there counts.
+      // a floating logo bar can be a plain <nav> (allbirds.com)
+      const tops = Array.from(document.querySelectorAll('header, [role="banner"], [id*="header" i], [class*="header" i], [class*="announcement" i], nav')).filter((el) => {
+        const r = rect(el)
+        return visible(el) && r.top + Y < 160 && r.width > vw * 0.8 && r.height >= 24 && r.height < 320 && !el.closest('[class*="drawer" i], [role="dialog"]')
+      })
+      const header = span(tops.map(box))
+
+      // Footer: the page's footer blocks
+      const footer = span(
+        Array.from(document.querySelectorAll('.shopify-section-group-footer-group, #shopify-section-footer, footer, [role="contentinfo"]'))
+          .filter((el) => visible(el) && rect(el).height > 40)
+          .map(box),
+      )
+
+      // Buy box: the add-to-cart button, widened to its column; never as far as the gallery
+      // a sold-out or size-first product shows "Select a size" / "Sold out" / "Notify me" in the same place (allbirds.com)
+      const ADD = /add to (cart|bag|basket)|^add$|buy now|in den warenkorb|ajouter au panier|in winkelmand|toevoegen|añadir al carrito|aggiungi al carrello|dodaj do koszyka|lägg i varukorg|select (a )?size|choose (a )?size|sold out|notify me|pre-?order|ausverkauft|épuisé|uitverkocht/i
+      const buttons = Array.from(document.querySelectorAll('form[action*="/cart/add"] [type="submit"], button[name="add"], [class*="add-to-cart" i], [id*="add-to-cart" i], [class*="addtocart" i], [id*="addtocart" i], [class*="add_button" i], button, [role="button"]'))
+      const atc = buttons.find((el) => {
+        const r = rect(el)
+        if (!visible(el) || r.top + Y > 2500 || r.width < 60 || aside(el)) return false
+        const t = ((el as HTMLElement).innerText || (el as HTMLInputElement).value || '').trim()
+        return el.matches('form[action*="/cart/add"] [type="submit"], button[name="add"]') || (t.length < 40 && ADD.test(t))
+      }) || null
+
+      // Gallery: the biggest product picture near the top (not in a menu), widened while it stays beside the buy box
+      const pics = Array.from(document.querySelectorAll('img, video')).filter((el) => {
+        const r = rect(el)
+        return visible(el) && r.width > 220 && r.height > 160 && r.top + Y < 1400 && !aside(el) && !el.closest('header, [class*="header" i]')
+      })
+      const pic = pics.sort((x, y) => rect(y).width * rect(y).height - rect(x).width * rect(x).height)[0] || null
+      const wide = vw >= 900
+      const grow = (start: Element, keepOut: Element | null, maxH: number) => {
+        let best = start
+        for (let n = start.parentElement; n && n !== document.body; n = n.parentElement) {
+          const r = rect(n)
+          if ((keepOut && n.contains(keepOut)) || r.height > maxH || (wide && r.width > vw * 0.72)) break
+          best = n
+        }
+        return best
+      }
+      const buy = atc ? grow(atc, pic, 2600) : null
+      // on a phone the columns stack, so nothing stops the gallery growing over the whole page: keep it near the picture
+      const gallery = pic ? grow(pic, atc, wide ? 8000 : rect(pic).height * 1.6 + 200) : null
+      return { vw, parts: { Header: header, 'Buy box': box(buy), Gallery: box(gallery), Footer: footer } }
+    })
+    .catch(() => null)) as { vw: number; parts: Record<string, { top: number; bottom: number; left: number; right: number } | null> } | null
+  if (!found) return undefined
+  const out: NonNullable<Tile['areas']> = {}
+  for (const name of ZOOM_AREAS) {
+    const b = found.parts[name]
+    if (!b) continue
+    const from = Math.max(b.top, top)
+    const to = Math.min(b.bottom, top + height)
+    // at least 60 px of it in this shot, or a third of the part
+    if (to - from < Math.min(60, (b.bottom - b.top) / 3)) continue
+    const r3 = (v: number) => Math.round(v * 1000) / 1000
+    out[name] = { x: r3(b.left / found.vw), y: r3((from - top) / height), w: r3((b.right - b.left) / found.vw), h: r3((to - from) / height) }
+  }
+  return Object.keys(out).length ? out : undefined
+}
+
 async function tiles(page: Page, prefix: string, w: number, vh: number, max: number): Promise<Tile[]> {
   await toTop(page)
   const h = await pageHeight(page)
@@ -1128,10 +1225,14 @@ async function tiles(page: Page, prefix: string, w: number, vh: number, max: num
   for (let i = 0; i < n; i++) {
     const height = Math.min(vh, Math.max(1, h - i * vh))
     let b64: string | null = null
+    // where this picture really starts on the page, and how tall it is (for the lab's zoom)
+    let shotTop = i * vh
+    let shotH = height
     if (onScreen) {
       // only when the page stayed there for the shot; a locked page falls back to the clip below
       const ty = Math.min(i * vh, y)
       b64 = ty >= y && h > vh ? await bottomShot() : await shotAt(page, ty, JPEG_QUALITY)
+      if (b64) { shotTop = ty; shotH = vh }
     }
     if (!b64) {
       if (onScreen) { await scrollToY(page, 0); }
@@ -1139,7 +1240,10 @@ async function tiles(page: Page, prefix: string, w: number, vh: number, max: num
         .screenshot({ type: 'jpeg', quality: JPEG_QUALITY, encoding: 'base64', clip: { x: 0, y: i * vh, width: w, height }, captureBeyondViewport: true })
         .catch(() => null)) as string | null
     }
-    if (b64) out.push({ label: `${prefix} screenshot ${i + 1} (${i * vh}-${i * vh + height}px from top)`, dataUrl: `data:image/jpeg;base64,${b64}` })
+    if (b64) {
+      const areas = await tileAreas(page, shotTop, shotH)
+      out.push({ label: `${prefix} screenshot ${i + 1} (${i * vh}-${i * vh + height}px from top)`, dataUrl: `data:image/jpeg;base64,${b64}`, ...(areas ? { areas } : {}) })
+    }
   }
   // the footer, when the tiles stopped before it: shot on screen, scrolled there like a shopper. A clip
   // beyond the viewport, taken from the top, comes back with lazy and visible-only content blank
@@ -1153,7 +1257,10 @@ async function tiles(page: Page, prefix: string, w: number, vh: number, max: num
         .screenshot({ type: 'jpeg', quality: JPEG_QUALITY, encoding: 'base64', clip: { x: 0, y, width: w, height: h - y }, captureBeyondViewport: true })
         .catch(() => null)) as string | null
     }
-    if (footerB64) out.push({ label: `${prefix} screenshot of the page bottom / footer`, dataUrl: `data:image/jpeg;base64,${footerB64}` })
+    if (footerB64) {
+      const areas = await tileAreas(page, y, onScreen ? vh : h - y)
+      out.push({ label: `${prefix} screenshot of the page bottom / footer`, dataUrl: `data:image/jpeg;base64,${footerB64}`, ...(areas ? { areas } : {}) })
+    }
   }
   return out
 }

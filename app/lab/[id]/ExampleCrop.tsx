@@ -13,8 +13,12 @@ const TEACH_MAX_SIDE = 768
 const TEACH_MAX_BYTES = 150 * 1024
 const ANSWERS = [['fail', 'Fail'], ['pass', 'Pass'], ['na', 'Not relevant']] as const
 
-export function ExampleCrop({ img, checkpointId, checkpointTitle, store, labKey, mobile, onBroken, labId, label, note }: { img: { url: string; label: string }; checkpointId: string; checkpointTitle: string; store: string; labKey: string; mobile: boolean; onBroken?: () => void; labId?: string; label?: string; note?: string }) {
+export function ExampleCrop({ img, zoom, zoomName, checkpointId, checkpointTitle, store, labKey, mobile, onBroken, labId, label, note }: { img: { url: string; label: string }; zoom?: { x: number; y: number; w: number; h: number } | null; zoomName?: string; checkpointId: string; checkpointTitle: string; store: string; labKey: string; mobile: boolean; onBroken?: () => void; labId?: string; label?: string; note?: string }) {
   const [mode, setMode] = useState<false | 'good' | 'teach'>(false)
+  // zoom (ticket 5): only the band of the screenshot that shows the checkpoint's part, until "whole" is asked.
+  // Cropping for an example always works on the whole picture (the box is measured on it).
+  const [whole, setWhole] = useState(false)
+  const zoomed = !!zoom && !whole && !mode
   const on = !!mode
   const setOn = (v: boolean) => setMode(v ? 'good' : false)
   const [answer, setAnswer] = useState<string>(label === 'pass' || label === 'fail' || label === 'na' ? label : '')
@@ -118,8 +122,29 @@ export function ExampleCrop({ img, checkpointId, checkpointTitle, store, labKey,
           start.current = null
         }}
       >
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img ref={pic} src={img.url} alt={img.label} className="block h-auto w-full" loading="lazy" draggable={false} onError={onBroken} />
+        {zoomed ? (
+          // a window onto the part, scaled to the full width: its height keeps the part's own proportions
+          <div className="relative w-full overflow-hidden" style={{ paddingTop: `calc(${zoom!.h / zoom!.w} * var(--shot-ratio, ${mobile ? '216%' : '62.5%'}))` }}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              ref={pic}
+              src={img.url}
+              alt={img.label}
+              className="absolute block h-auto max-w-none"
+              style={{ width: `${100 / zoom!.w}%`, left: `${(-zoom!.x / zoom!.w) * 100}%`, top: `${(-zoom!.y / zoom!.h) * 100}%` }}
+              loading="lazy"
+              draggable={false}
+              onError={onBroken}
+              onLoad={(e) => {
+                const im = e.currentTarget
+                if (im.naturalWidth) im.parentElement?.style.setProperty('--shot-ratio', `${(im.naturalHeight / im.naturalWidth) * 100}%`)
+              }}
+            />
+          </div>
+        ) : (
+          /* eslint-disable-next-line @next/next/no-img-element */
+          <img ref={pic} src={img.url} alt={img.label} className="block h-auto w-full" loading="lazy" draggable={false} onError={onBroken} />
+        )}
         {on && box && (
           <div
             className="pointer-events-none absolute border-2 border-[var(--cta-bg)]"
@@ -128,7 +153,12 @@ export function ExampleCrop({ img, checkpointId, checkpointTitle, store, labKey,
         )}
       </div>
       <figcaption className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[var(--border)] px-3 py-1.5 text-xs text-[var(--text-muted)]">
-        <span className="min-w-0 flex-1">{img.label}</span>
+        <span className="min-w-0 flex-1">{zoomed ? `Zoomed to the ${zoomName ? zoomName.toLowerCase() : 'part'} · ` : ''}{img.label}</span>
+        {zoom && !mode && (
+          <button type="button" className="font-semibold text-[var(--text)] hover:underline" onClick={() => setWhole((v) => !v)}>
+            {whole ? 'Zoom in' : 'Show the whole screenshot'}
+          </button>
+        )}
         {mode === 'good' ? (
           <>
             <span>Drag a box over the good part (or save the whole image)</span>

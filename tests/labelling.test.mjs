@@ -103,3 +103,36 @@ test('only a checkpoint\'s first label is timed, and never in calibration', () =
   assert.equal(shouldTime('pass', false), false)
   assert.equal(shouldTime(undefined, true), false)
 })
+
+// zoom (ticket 5, step 3.2)
+import { zoomPlaces, zoomBox, focusByAreas } from '../lib/lab/labelling.ts'
+
+test('zoom only when every place of the checkpoint can be zoomed', () => {
+  assert.deepEqual(zoomPlaces(['Buy box']), ['Buy box'])
+  assert.deepEqual(zoomPlaces(['Header', 'Footer']), ['Header', 'Footer'])
+  assert.deepEqual(zoomPlaces(['Buy box', 'Page sections']), [])
+  assert.deepEqual(zoomPlaces([], 'Gallery'), ['Gallery'])
+  assert.deepEqual(zoomPlaces(undefined, undefined), [])
+})
+
+test('the zoom covers the parts, a little wider', () => {
+  // the buy box column on desktop: cropped both ways
+  assert.deepEqual(zoomBox({ 'Buy box': { x: 0.5, y: 0.2, w: 0.45, h: 0.5 } }, ['Buy box']), { x: 0.48, y: 0.18, w: 0.49, h: 0.54 })
+  // two parts: the box around both
+  assert.deepEqual(zoomBox({ Header: { x: 0, y: 0, w: 1, h: 0.1 }, 'Buy box': { x: 0.5, y: 0.3, w: 0.4, h: 0.2 } }, ['Header', 'Buy box']), { x: 0, y: 0, w: 1, h: 0.52 })
+  // older areas without x/w: full width
+  assert.deepEqual(zoomBox({ Footer: { y: 0.5, h: 0.3 } }, ['Footer']), { x: 0, y: 0.48, w: 1, h: 0.34 })
+  // the part is not in this picture, or fills it: no zoom
+  assert.equal(zoomBox({ Footer: { x: 0, y: 0.5, w: 1, h: 0.5 } }, ['Buy box']), null)
+  assert.equal(zoomBox({ Gallery: { x: 0.02, y: 0.02, w: 0.96, h: 0.95 } }, ['Gallery']), null)
+  assert.equal(zoomBox(undefined, ['Gallery']), null)
+})
+
+test('the screenshots shown are the ones that hold the part; unknown falls back', () => {
+  const shots = [{ Header: { y: 0, h: 0.1 }, 'Buy box': { y: 0.2, h: 0.8 } }, { 'Buy box': { y: 0, h: 0.4 } }, undefined, { Footer: { y: 0.3, h: 0.7 } }]
+  assert.deepEqual(focusByAreas(shots, ['Buy box']), { focus: [0, 1], rest: [2, 3] })
+  assert.deepEqual(focusByAreas(shots, ['Footer']), { focus: [3], rest: [0, 1, 2] })
+  // older scans recorded nothing: null, so the label page keeps choosing by name
+  assert.equal(focusByAreas([undefined, undefined], ['Buy box']), null)
+  assert.equal(focusByAreas(shots, []), null)
+})
