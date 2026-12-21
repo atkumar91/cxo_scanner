@@ -19,6 +19,8 @@ import { detectPageTypeFromUrl } from '@/lib/conversionCheckpoints/pageType'
 import { reportEligibility } from '@/lib/fullReport/eligible'
 import { sendEmail } from '@/lib/email/send'
 import { registerScan } from '@/lib/usage/scanLimit'
+import { saveLeadScan } from '@/lib/leads/store'
+import { leadScanFromJob } from '@/lib/leads/fromJob'
 
 const api = (p: string) => `${selfOrigin()}/scan/api${p}`
 const CART = 'recdyiscpsbfrbbha'
@@ -186,6 +188,10 @@ async function sendResultsOnce(job: ScanJob): Promise<void> {
   if (job.status !== 'done' || !job.snapshot || !job.email) return
   if (!(await markEmailed(job.id))) return
   await setStep(job.id, 'email')
+  // the leads dashboard (/admin/leads): /api/scan only writes it when the scan comes with an email,
+  // and here the email came later. Once per job (markEmailed), low-coverage scans included.
+  const lead = leadScanFromJob(job)
+  if (lead) await saveLeadScan(lead as Parameters<typeof saveLeadScan>[0])
   // same rule as the classic scan (finish.ts): no results email on a score built on a few checks
   if (lowCoverage((job.snapshot.results || []) as { status?: string }[])) { await alertLowCoverage(job, job.snapshot); return }
   const eligible = await reportEligibility(job.snapshot.scanUrl || job.url).catch(() => ({ ok: true }))
