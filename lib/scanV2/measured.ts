@@ -79,10 +79,13 @@ export const MEASURED: Record<string, Measure> = {
 
   // Does the tab title change when the shopper switches tabs?
   rec4FB41t10SPslqM: (_ev, f) => {
+    // a measured "no change" is not proof: our tab switch is simulated, and some apps only react to a
+    // real one or to a second visit. So no change is "couldn't check" (ticket 3: never "fail" on a
+    // measurement that saw nothing), until a person confirms the store has no tab-title message.
     const t = f.probes?.tabTitle
-    if (!t) return null
+    if (!t) return { answer: 'unknown', evidence: 'The tab title test did not run on this page, so we could not check it.' }
     if (t.changed) return { answer: 'pass', evidence: `When the shopper switches tabs, the title changes from "${t.before}" to "${t.after}".` }
-    return { answer: 'fail', evidence: 'When the shopper switches to another tab, the tab title stays the same.' }
+    return { answer: 'unknown', evidence: `The tab title stayed "${t.before}" when we switched tabs, but our switch is simulated, so we could not confirm the store never changes it.` }
   },
 
   // Exit-intent capture on desktop
@@ -359,14 +362,16 @@ export const MEASURED: Record<string, Measure> = {
   // Can the shopper zoom into product images to see fine details? (desktop: hover, click, zoom button)
   reckvvOz1p1ZbqVVZ: (_ev, f) => {
     const z = f.zoom as { zoom: string; shownPx?: number; filePx?: number; detail: string } | null | undefined
-    if (!z) return null
+    if (!z) return { answer: 'unknown', evidence: 'The image zoom test did not run on this page, so we could not check it.' }
     if (z.zoom === 'hover' || z.zoom === 'lightbox') {
       // blurry: the image file is much smaller than the zoomed view shows it
       if (z.filePx && z.shownPx && z.filePx < z.shownPx * 0.75) return { answer: 'fail', evidence: `The zoomed image is blurry: the file is ${z.filePx}px wide but shown ${z.shownPx}px wide.` }
       return { answer: 'pass', evidence: z.zoom === 'hover' ? 'The product image zooms in when the mouse moves over it.' : /double/.test(z.detail || '') ? 'Double-clicking the product image zooms in to see the details.' : 'Clicking the product image opens a larger view to see the details.' }
     }
-    if (z.zoom === 'none') return { answer: 'fail', evidence: 'Hovering or clicking the main product image does not open a larger view, so shoppers cannot look at the details.' }
-    return null
+    // nothing detected is not proof there is no zoom (a custom gallery, a zoom behind another control):
+    // ticket 3 says a measurement that saw nothing is "couldn't check", never "fail"
+    if (z.zoom === 'none') return { answer: 'unknown', evidence: `We found no zoom on the main product image (${z.detail}), but some galleries zoom in ways we cannot trigger, so we could not confirm it.` }
+    return { answer: 'unknown', evidence: z.detail === 'took too long' ? 'The image zoom test took too long on this page, so we could not check it.' : `The image zoom test was unclear on this page (${z.detail}), so we could not check it.` }
   },
 
   // Keyboard: can you see where you are (visible focus)? 15 Tab presses from the top, desktop.
