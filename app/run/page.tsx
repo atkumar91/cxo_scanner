@@ -512,6 +512,7 @@ export default function Home() {
     };
 
     setProgress({ current: 0, total: progressTotalUnits });
+    const scanStart = performance.now();
 
     const ScanResultsSchema = z.array(
       z.object({
@@ -569,6 +570,7 @@ export default function Home() {
         const tauMs = Math.max(20_000, batch.rules.length * 800);
         const startedAt = performance.now();
         let pulseId: number | null = null;
+        let httpStatus: number | undefined;
         try {
           pulseId = window.setInterval(() => {
             const share = 1 - Math.exp(-(performance.now() - startedAt) / tauMs);
@@ -597,6 +599,7 @@ export default function Home() {
             }),
           });
 
+          httpStatus = response.status;
           if (!response.ok) {
             const message = await parseApiErrorMessage(
               response,
@@ -654,9 +657,13 @@ export default function Home() {
             );
           }
 
+          // timing kept on the job (answers.browserTiming): how long this call took, and the server's own split
+          scanJobRef.current?.attempt({ batch: i + 1, attempt, ms: performance.now() - startedAt, ok: true, status: httpStatus });
+          scanJobRef.current?.serverTimings(data.timings);
           batchSucceeded = true;
           break;
         } catch (err) {
+          scanJobRef.current?.attempt({ batch: i + 1, attempt, ms: performance.now() - startedAt, ok: false, status: httpStatus, error: err instanceof Error ? err.message : String(err) });
           if ((err as { final?: boolean } | null)?.final) throw err;
           lastBatchError = err;
           console.error(
@@ -783,6 +790,8 @@ export default function Home() {
       });
     }
 
+    scanJobRef.current?.mark("scanMs", performance.now() - scanStart);
+    const combineStart = performance.now();
     try {
       const finalResponse = await fetch(api("/scan/combine"), {
         method: "POST",
@@ -794,6 +803,7 @@ export default function Home() {
         }),
       });
 
+      scanJobRef.current?.mark("combineMs", performance.now() - combineStart);
       if (finalResponse.ok) {
         const finalData = await finalResponse.json();
         const validatedResults = z
@@ -1213,7 +1223,9 @@ export default function Home() {
         localStorage.removeItem("scanResolvedFrom");
         localStorage.removeItem("scanResolvedHow");
         if (!isTestEmail(emailTrimmed) && detectPageTypeFromUrl(validUrl) !== "product") {
+          const resolveStart = performance.now();
           const r = await fetch(api(`/resolve-product?url=${encodeURIComponent(validUrl)}`));
+          scanJobRef.current?.mark("resolveMs", performance.now() - resolveStart);
           const d = (await r.json().catch(() => null)) as { url?: string; resolved?: boolean; how?: string } | null;
           if (r.ok && d?.resolved && d.url) {
             localStorage.setItem("scanResolvedFrom", validUrl);

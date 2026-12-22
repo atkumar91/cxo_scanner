@@ -1,5 +1,6 @@
 // Scan jobs (public.scan_jobs, see supabase/scan_jobs.sql). Server only, service role.
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import type { BrowserTiming } from './browserTiming'
 import { noStoreFetch } from '@/lib/supabaseFetch'
 import { isMissingColumnError, stepWriter, type JobStep } from './steps'
 import { beatCutoff } from './sweepRules'
@@ -41,6 +42,8 @@ export type ScanJob = {
     prospect?: boolean; name?: string
     // paid-order watchdog (lib/fullReport/watchdog): when it alerted on this report
     watchdogAt?: string
+    // a scan run in the visitor's browser: its timing, attempts and errors (lib/scanJobs/browserTiming)
+    browserTiming?: BrowserTiming
   } | null
   origin: string | null
   status: JobStatus
@@ -257,6 +260,17 @@ export async function moveStatus(id: string, from: JobStatus, to: JobStatus): Pr
   const { data, error } = await db().from(T).update({ status: to, updated_at: new Date().toISOString() }).eq('id', id).eq('status', from).select('id').maybeSingle()
   if (error) throw new Error(error.message)
   return Boolean(data)
+}
+
+/**
+ * Keep a browser scan's timing on the job (answers.browserTiming). Leaves updated_at alone: the retry claim
+ * and the stuck-job sweeper read it, and saving a timing must not make a job look active.
+ */
+export async function setBrowserTiming(id: string, timing: BrowserTiming): Promise<void> {
+  const job = await getJob(id)
+  if (!job) return
+  const { error } = await db().from(T).update({ answers: { ...(job.answers || {}), browserTiming: timing } }).eq('id', id)
+  if (error) throw new Error(error.message)
 }
 
 /** Merge fields into a job's answers (read, merge, write: the visitor answers one question at a time). */
