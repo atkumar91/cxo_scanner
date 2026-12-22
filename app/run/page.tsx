@@ -659,7 +659,8 @@ export default function Home() {
 
           // timing kept on the job (answers.browserTiming): how long this call took, and the server's own split
           scanJobRef.current?.attempt({ batch: i + 1, attempt, ms: performance.now() - startedAt, ok: true, status: httpStatus });
-          scanJobRef.current?.serverTimings(data.timings);
+          // the capture split by sub-step (open, scroll, cart, mobile…) comes back in diag.stageMs
+          scanJobRef.current?.serverTimings({ ...(data.timings || {}), ...(data.diag?.stageMs ? { stageMs: data.diag.stageMs } : {}) });
           batchSucceeded = true;
           break;
         } catch (err) {
