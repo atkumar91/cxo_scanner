@@ -25,7 +25,22 @@ export async function POST(req: NextRequest) {
     const ev = await captureEvidence(u.toString(), { extended: !free, noRemote })
     // where the time went, per capture step (ms): which step makes a scan slow
     const stageMs = (ev.facts as { stageMs?: Record<string, number> } | undefined)?.stageMs ?? null
-    return NextResponse.json({ diag: captureSummary(ev), seconds: Math.round((Date.now() - t0) / 1000), stageMs })
+    // ?facts=1: also the ticket 3 measurements (search suggestions, add-to-cart feedback, zoom, tab title, the
+    // phone cart's checkout button, time spent on the new reads), so they can be checked for free on staging
+    const withFacts = req.nextUrl.searchParams.get('facts') === '1'
+    const f = (ev.facts || {}) as Record<string, any>
+    const m = (ev.mobileFacts || {}) as Record<string, any>
+    const facts = withFacts
+      ? {
+          extraReadsMs: f.extraReadsMs ?? null,
+          suggest: f.suggest ?? null,
+          addToCartFeedback: f.addToCartFeedback ?? null,
+          zoom: f.zoom ?? null,
+          tabTitle: f.probes?.tabTitle ?? null,
+          mobileCartCheckout: m.cartCheckout ?? null,
+        }
+      : undefined
+    return NextResponse.json({ diag: captureSummary(ev), seconds: Math.round((Date.now() - t0) / 1000), stageMs, ...(facts ? { facts } : {}) })
   } catch (e) {
     if (e instanceof PageCheckError) return NextResponse.json({ error: e.message, code: e.code }, { status: 422 })
     console.error('[lab/capture]', u.toString(), e)

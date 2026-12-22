@@ -4560,23 +4560,36 @@ export async function measureSuggest(browser: LaunchedBrowser, url: string, word
       })).catch(() => null))
     let opened: SearchSuggest['opened'] = (await findField()) ? 'field' : null
     if (!opened) {
-      const clicked = await page.evaluate((words: string) => {
+      // ticket 3 #4: look wider than <header> (singularu.com and velasca.com put the search button in a div),
+      // read icon buttons' own markup (glossier.com, velasca.com: no text, no label), and press the button with
+      // a real mouse click first: some themes ignore a script click (rothys.com, 22 Dec)
+      const target = await page.evaluate((words: string) => {
         const re = new RegExp(words, 'i')
         const top = (el: Element) => el.getBoundingClientRect().top < 200
-        const cands = Array.from(document.querySelectorAll('header a, header button, header summary, header [role="button"], [role="banner"] a, [role="banner"] button, a[href$="/search"], a[href*="/search?"], details-modal summary, predictive-search summary')) as HTMLElement[]
+        const cands = Array.from(document.querySelectorAll('header a, header button, header summary, header [role="button"], [role="banner"] a, [role="banner"] button, a[href$="/search"], a[href*="/search?"], details-modal summary, predictive-search summary, a, button, summary, [role="button"]')) as HTMLElement[]
+        // the header's own controls first (the list comes in page order): an announcement-bar link loses to them
+        const inHeader = (el: Element) => !!el.closest('header, [role="banner"], [class*="header" i], [id*="header" i]')
+        cands.sort((a, b) => Number(inHeader(b)) - Number(inHeader(a)))
         const hit = cands.find((el) => {
           const r = el.getBoundingClientRect()
           if (!(r.width > 0 && r.height > 0) || !top(el)) return false
+          if (getComputedStyle(el).visibility === 'hidden') return false
           // icon-only buttons: the icon's title, its sprite link (#icon-search) or its class name say "search"
           const svg = el.querySelector('svg')
           const icon = svg ? `${svg.querySelector('title')?.textContent || ''} ${svg.querySelector('use')?.getAttribute('href') || svg.querySelector('use')?.getAttribute('xlink:href') || ''} ${svg.getAttribute('class') || ''} ${svg.getAttribute('aria-label') || ''}` : ''
-          const label = `${el.getAttribute('aria-label') || ''} ${el.getAttribute('title') || ''} ${el.className} ${el.id} ${(el as HTMLAnchorElement).getAttribute?.('href') || ''} ${el.innerText || ''} ${icon} ${el.getAttribute('data-action') || ''} ${el.getAttribute('aria-controls') || ''}`
-          return re.test(label) && !/close|fermer|sluiten/i.test(label)
+          // a small icon button's own markup (its class names, data attributes) when nothing else names it
+          const own = el.innerHTML.length < 2000 && !(el.innerText || '').trim() ? el.innerHTML : ''
+          const label = `${el.getAttribute('aria-label') || ''} ${el.getAttribute('title') || ''} ${el.className} ${el.id} ${(el as HTMLAnchorElement).getAttribute?.('href') || ''} ${el.innerText || ''} ${icon} ${el.getAttribute('data-action') || ''} ${el.getAttribute('aria-controls') || ''} ${own}`
+          return re.test(label) && !/close|fermer|sluiten|schlie|cerrar|chiudi/i.test(`${el.getAttribute('aria-label') || ''} ${el.innerText || ''}`)
         })
-        if (!hit) return false
-        hit.click()
-        return true
-      }, SEARCH_WORD).catch(() => false)
+        if (!hit) return null
+        document.querySelectorAll('[data-cxo-search-btn]').forEach((x) => x.removeAttribute('data-cxo-search-btn'))
+        hit.setAttribute('data-cxo-search-btn', '1')
+        const r = hit.getBoundingClientRect()
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+      }, SEARCH_WORD).catch(() => null)
+      const clicked = !!target
+      if (target) await page.mouse.click(target.x, target.y).catch(() => {})
       debug('button clicked', clicked)
       if (clicked) {
         await new Promise((r) => setTimeout(r, 900))
@@ -4586,6 +4599,14 @@ export async function measureSuggest(browser: LaunchedBrowser, url: string, word
         for (let i = 0; i < 10 && !opened; i++) {
           if (await findField()) opened = 'button'
           else await new Promise((r) => setTimeout(r, 350))
+        }
+        // the real click opened nothing: a script click on the same button (some themes only listen to that)
+        if (!opened && page.url().split('#')[0] === url.split('#')[0]) {
+          await page.evaluate(() => (document.querySelector('[data-cxo-search-btn]') as HTMLElement | null)?.click()).catch(() => {})
+          for (let i = 0; i < 8 && !opened; i++) {
+            if (await findField()) opened = 'button'
+            else await new Promise((r) => setTimeout(r, 350))
+          }
         }
         if (!opened && process.env.SCANV2_DEBUG)
           debug('fields after click', await page.evaluate(() => Array.from(document.querySelectorAll('input')).filter((i) => i.type === 'search' || i.name === 'q').map((i) => {
@@ -5393,6 +5414,8 @@ function sweepStaleProfiles() {
  */
 /** The capture answers by then (the API routes allow 300 s): what is still running is cut and kept as "took too long". */
 export const CAPTURE_BUDGET_MS = 270000
+// ticket 3 #28: all the new checkpoint reads on the desktop page together (focus, contrast, 404, probes...)
+export const EXTRA_READS_MS = 30000
 
 /** `noRemote`: never use Browserbase (no retry there, checkout in our own browser), for free lab audits. */
 export async function captureEvidence(rawUrl: string, opts: { extended?: boolean; remote?: boolean; noRemote?: boolean } = {}): Promise<Evidence> {
@@ -5674,6 +5697,15 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
         // same browser, same cart cookie: the item added on desktop is in the cart here too
         if (opts.extended && itemInCart) {
           mobileCartView = await cartView(mobile, 'mobile', MOBILE.width, MOBILE.height).catch(() => undefined)
+          // ticket 3 #3: a cart that did not open on the phone (slow theme script, a tap while the page was
+          // busy): reload and try once more, as the desktop cart does
+          if (!mobileCartView && left() > 45000) {
+            await mobile.goto(finalUrl, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {})
+            await runDelayedScripts(mobile)
+            await mobile.waitForNetworkIdle({ idleTime: 800, timeout: 6000 }).catch(() => {})
+            await cleanPage(mobile)
+            mobileCartView = await cartView(mobile, 'mobile', MOBILE.width, MOBILE.height).catch(() => undefined)
+          }
           // does the checkout button stay on screen while the cart scrolls?
           let cartCheckout = mobileCartView ? await measureMobileCheckout(mobile).catch(() => null) : null
           if (kindOf(mobileCartView) !== 'page') {
@@ -5763,33 +5795,70 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
     if (opts.extended) (facts as Record<string, unknown>).hover = await measureHover(desktop).catch(() => [])
     let searchP: Promise<SearchCheck | null> | null = null
     let suggestP: Promise<SearchSuggest | null> | null = null
+    let atcEarly: ReturnType<typeof addToCartFeedback> | null = null
     // icon labels, videos with sound, order-tracking links: read from the page code (< 1 s)
     ;(facts as Record<string, unknown>).pageChecks = await readPageChecks(desktop).catch(() => null)
     if (opts.extended) {
-      // a 404 link and a search that finds nothing (two background fetches), and keyboard focus (15 Tab presses)
-      const cap = <T,>(p: Promise<T>, ms: number) => Promise.race([p, new Promise<null>((r) => setTimeout(() => r(null), ms))]).catch(() => null)
-      ;(facts as Record<string, unknown>).deadEnds = await cap(readDeadEnds(desktop), 10000)
-      ;(facts as Record<string, unknown>).focus = await cap(measureFocus(desktop), 12000)
-      // text contrast (body text, prices, add-to-cart button) and, on product pages, the review dates (< 1 s)
-      ;(facts as Record<string, unknown>).contrast = await cap(readContrast(desktop), 5000)
-      if (detectPageTypeFromUrl(finalUrl) === 'product') (facts as Record<string, unknown>).reviewDates = await cap(readReviewDates(desktop), 5000)
-      // product pages: the ingredient list or nutrition facts (text in closed tabs counts)
-      if (detectPageTypeFromUrl(finalUrl) === 'product') (facts as Record<string, unknown>).ingredients = await cap(readIngredients(desktop), 4000)
+      // ticket 3 #28: the new checkpoint reads on this page share one budget (EXTRA_READS_MS, 30 s), instead
+      // of about 64 s one after another. A read the budget cuts off is left out, and its checkpoint says
+      // "couldn't check" (never a guess). Reads that only look at the page run side by side; reads that
+      // press keys or move the mouse (focus, card hover, probes) run one at a time after them.
+      const extraStart = Date.now()
+      const extraLeft = () => Math.max(0, EXTRA_READS_MS - (Date.now() - extraStart))
+      const cap = <T,>(p: () => Promise<T>, ms: number): Promise<T | null> => {
+        const room = Math.min(ms, extraLeft())
+        if (room <= 0) return Promise.resolve(null)
+        return Promise.race([p(), new Promise<null>((r) => setTimeout(() => r(null), room))]).catch(() => null)
+      }
+      const pageType = detectPageTypeFromUrl(finalUrl)
+      // look-only reads, side by side: a 404 link and a search that finds nothing (two background fetches),
+      // text contrast, and on product pages the review dates and the ingredients, on homepages the menu word
+      const [deadEnds, contrast, reviewDates, ingredients, pick] = await Promise.all([
+        cap(() => readDeadEnds(desktop), 10000),
+        cap(() => readContrast(desktop), 5000),
+        pageType === 'product' ? cap(() => readReviewDates(desktop), 5000) : Promise.resolve(undefined),
+        pageType === 'product' ? cap(() => readIngredients(desktop), 4000) : Promise.resolve(undefined),
+        pageType === 'homepage' ? cap(() => pickMenuCategory(desktop), 3000) : Promise.resolve(undefined),
+      ])
+      const fx = facts as Record<string, unknown>
+      fx.deadEnds = deadEnds
+      fx.contrast = contrast
+      if (pageType === 'product') {
+        fx.reviewDates = reviewDates
+        fx.ingredients = ingredients
+      }
       // homepages: search a category word from the menu, in a private window alongside the rest
-      if (detectPageTypeFromUrl(finalUrl) === 'homepage') {
-        const pick = await cap(pickMenuCategory(desktop), 3000)
-        ;(facts as Record<string, unknown>).menuCategory = pick
+      if (pageType === 'homepage') {
+        fx.menuCategory = pick ?? null
         if (pick) searchP = measureSearch(browser, finalUrl, pick).catch(() => null)
         // then type 2-3 letters in the header search: do suggestions appear? (same private-window slot: two tabs at most)
         suggestP = (searchP ?? Promise.resolve(null)).then(() => measureSuggest(browser, finalUrl, pick?.word ?? null)).catch(() => null)
       }
-    }
-    if (opts.extended) {
+      // reads that use the keyboard or the mouse, one at a time, in what is left of the budget
+      fx.focus = await cap(() => measureFocus(desktop), 12000)
+      // ticket 3 #4: search suggestions on product and collection pages start here, in a private window (two
+      // tabs at most: the phone visit runs later), not at the end of the scan where the time limit cut them
+      // off on 23 of the 28 "couldn't check" stores of 16-17 Dec. Started after the focus test: typing in
+      // another window must not run while keys are pressed here.
+      if (!suggestP && pageType !== 'homepage') suggestP = measureSuggest(browser, finalUrl, null).catch(() => null)
+      // ticket 3 #1: "Added to cart" feedback starts here too, in the same private-window slot right after the
+      // suggestions (two tabs at most), while this tab does the cart and checkout. At the end of the scan the
+      // time limit cut it off on slow stores on Vercel (drinkolipop.com, brightland.co, 16-17 Dec).
+      if (pageType === 'product')
+        atcEarly = (suggestP ?? Promise.resolve(null)).then(() =>
+          addToCartFeedback(browser, finalUrl, {
+            cookies: home ? [
+              { name: 'localization', value: home.country, domain: `.${new URL(finalUrl).hostname.replace(/^www\./, '')}`, path: '/' },
+              ...(home.currency ? [{ name: 'cart_currency', value: home.currency, domain: `.${new URL(finalUrl).hostname.replace(/^www\./, '')}`, path: '/' }] : []),
+            ] : [],
+          }),
+        )
       // collection pages: a second image when a product card is hovered
-      if (detectPageTypeFromUrl(finalUrl) === 'category') (facts as Record<string, unknown>).cardHover = await Promise.race([measureCardHover(desktop), new Promise<null>((r) => setTimeout(() => r(null), 15000))]).catch(() => null)
-    }
-    if (opts.extended) {
-      ;(facts as Record<string, unknown>).probes = await desktopProbes(desktop, res?.request().redirectChain().length ?? 0).catch(() => null)
+      if (pageType === 'category') fx.cardHover = await cap(() => measureCardHover(desktop), 15000)
+      fx.extraReadsMs = Date.now() - extraStart
+      // the older page probes (logo, links, redirects, exit intent...) feed Live checkpoints: kept outside the
+      // budget and uncapped, as before, so a slow new read can never cost a Live answer
+      fx.probes = await desktopProbes(desktop, res?.request().redirectChain().length ?? 0).catch(() => null)
       await cleanPage(desktop)
     }
     ;(facts as Record<string, unknown>).network = netStats(desktop)
@@ -5888,14 +5957,14 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
     // alongside the phone visit (two tabs at most, as on free scans). Product pages, full reports and lab scans.
     // product pages: can the main image be zoomed (private window, after the add-to-cart window closes: two tabs at most)
     const zoomP = opts.extended && detectPageTypeFromUrl(finalUrl) === 'product' ? 'pending' : null
-    const atcP = opts.extended && detectPageTypeFromUrl(finalUrl) === 'product'
+    const atcP = atcEarly ?? (opts.extended && detectPageTypeFromUrl(finalUrl) === 'product'
       ? addToCartFeedback(browser, finalUrl, {
           cookies: home ? [
             { name: 'localization', value: home.country, domain: `.${new URL(finalUrl).hostname.replace(/^www\./, '')}`, path: '/' },
             ...(home.currency ? [{ name: 'cart_currency', value: home.currency, domain: `.${new URL(finalUrl).hostname.replace(/^www\./, '')}`, path: '/' }] : []),
           ] : [],
         })
-      : null
+      : null)
     const zoomRun = zoomP ? (atcP ?? Promise.resolve(null)).then(() => measureZoom(browser, finalUrl)).catch(() => null) : null
     // collection pages: press back after opening a product, and click one filter (private window, alongside the phone visit)
     const navP = opts.extended && detectPageTypeFromUrl(finalUrl) === 'category' ? measureCollectionNav(browser, finalUrl).catch(() => null) : null
@@ -5921,7 +5990,8 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
       if (process.env.SCANV2_DEBUG) console.log('[search]', JSON.stringify((facts as Record<string, unknown>).search))
     }
     if (suggestP) {
-      ;(facts as Record<string, unknown>).suggest = await settleBy(suggestP, left(), () => null)
+      // cut off by the scan's time limit: say so (the checkpoint then says it took too long), never "did not run"
+      ;(facts as Record<string, unknown>).suggest = await settleBy(suggestP, left(), () => ({ letters: '', opened: null, typed: false, wall: false, products: 0, withImage: 0, withPrice: 0, categories: 0, textItems: 0, panel: false, component: false, afterMs: null, ms: Date.now() - t0, detail: 'took too long (scan time limit reached)' }) as SearchSuggest)
       if (process.env.SCANV2_DEBUG) console.log('[suggest]', JSON.stringify((facts as Record<string, unknown>).suggest))
     }
     if (navP) {
