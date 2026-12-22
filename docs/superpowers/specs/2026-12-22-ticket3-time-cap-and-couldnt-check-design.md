@@ -72,4 +72,34 @@ Goal 3 of the 15 Dec spec: a measurement that fails or is unclear answers "could
 
 ## 5. Results
 
-To be filled after the staging run.
+Free check on staging, 22 Dec (commit 7b73a59): 43 pages that were "couldn't check" for #1, #3 or #4 on
+16-17 Dec. Capture only, `?browserbase=0&facts=1`: no OpenRouter, no Browserbase.
+
+| Point | Fixed now | Still "couldn't check" |
+| --- | --- | --- |
+| #28 Time cap | New reads took 4.1-10.1 s on all 39 pages that ran (cap 30 s) | — |
+| #9 Zoom, #11 Tab title | Unit tests (7); "nothing detected" now answers "couldn't check" | — |
+| #4 Search suggestions | 20 of 42 pages | 22 (below) |
+| #1 Add to cart feedback | 2 of 5: brightland.co, drinkolipop.com (cart drawer seen) | nuori.com, martinecosmetics.com (unclear); helmboots.com (product sold out) |
+| #3 Mobile checkout button | 2 of 5: brightland.co, helmboots.com (phone cart opened, button measured) | kyliejennercosmetics.eu, jeffreestarcosmetics.com, martinecosmetics.com (phone cart did not open) |
+
+#4, still "couldn't check":
+
+- Took longer than the test's 26 s (7): rothys.com (home, collection), thesill.com, yellowleafhammocks.com,
+  glossier.com, singularu.com, drinkolipop.com (homepages).
+- No search box found (5): huel.com, eu.hismileteeth.com (home, product), chubbiesshorts.com, velasca.com.
+- Typing did not reach the box (2): skinlovers.com (home), livemomentous.com.
+- A suggestions layer we could not read (2): ohpolly.com, martinecosmetics.com.
+- Vercel 300 s limit, no result (2): snocks.com, glossier.com/collections/all.
+- Store side (4): bombas.com blocks automated visits; tenthousand.cc showed a bot check; na-kd.com gave no word
+  to type; the allbirds.com product link redirects away (product gone).
+
+Fixed for #4 (20): brightland.co (home, product), drinkolipop.com (product: nothing appeared, a real answer),
+kyliejennercosmetics.eu (home, product), helmboots.com (home, product), gymshark.com, partakefoods.com,
+jeffreestarcosmetics.com, beardbrand.com, kettleandfire.com, skinlovers.com (product), packagefreeshop.com,
+thesill.com (product), tentree.com, esteden.be, cornhole.dk, tiptoe.fr, singularu.com/collections/all.
+
+nuori.com finished in 292 s (it never finished on 16-17 Dec).
+
+Next (free): a longer suggestions limit or an earlier start for slow homepages; typing into fields that
+ignore keyboard events; a reader for search-app panels; the phone cart on the three beauty stores.
