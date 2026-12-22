@@ -72,7 +72,7 @@ export function flagFromRow(
     source: ctx.source,
     answer,
     reason: row.reason || '',
-    comment: (ctx.comment || '').trim().slice(0, 300),
+    comment: (ctx.comment || '').trim().slice(0, 2000),
     where: ctx.where,
     at: ctx.now,
     updatedAt: ctx.now,

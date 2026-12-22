@@ -25,7 +25,8 @@ test('a flag takes the answer and reason from the stored result row', () => {
   assert.equal(flagFromRow({ ruleId: 'r', passed: false }, ctx).answer, 'fail')
   assert.equal(flagFromRow({ ruleId: 'r', status: 'unknown', passed: false }, ctx).answer, 'unknown')
   assert.equal(flagFromRow({ ruleId: 'r', status: 'na', passed: true }, ctx).answer, 'na')
-  assert.equal(flagFromRow({ ruleId: 'r', status: 'fail' }, { ...ctx, comment: 'x'.repeat(400) }).comment.length, 300)
+  assert.equal(flagFromRow({ ruleId: 'r', status: 'fail' }, { ...ctx, comment: 'x'.repeat(2500) }).comment.length, 2000)
+  assert.equal(flagFromRow({ ruleId: 'r', status: 'fail' }, { ...ctx, comment: 'x'.repeat(1500) }).comment.length, 1500)
 })
 
 test('flagging again keeps the first date and the decision, updates the comment', () => {
