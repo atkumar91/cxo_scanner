@@ -6,6 +6,7 @@ import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { api } from '@/lib/base'
 import { MIN_LABELS, TARGET, VERDICT_LABEL, type Verdict } from '@/lib/lab/verdict'
+import { TeachBlock, TeachSummary, type LabTeachSet } from './TeachBlock'
 
 type Source = 'test' | 'free' | 'report'
 type ScanRow = { id: string; url: string; createdAt: string; niche: string; checkpoints: number; labelled: number; source?: Source; live?: string; email?: string; revenue?: string; fails?: number; checks?: number; costUsd?: number }
@@ -39,7 +40,7 @@ const VERDICT_COLOR: Record<Verdict, { bg: string; fg: string }> = {
 
 export default function LabHome() {
   const [key, setKey] = useState('')
-  const [data, setData] = useState<{ scans: ScanRow[]; accuracy: AccRow[]; notes?: NoteRow[]; bias?: { blind: { labelled: number; agree: number }; review: { labelled: number; agree: number } } } | null>(null)
+  const [data, setData] = useState<{ scans: ScanRow[]; accuracy: AccRow[]; notes?: NoteRow[]; bias?: { blind: { labelled: number; agree: number }; review: { labelled: number; agree: number } }; flags30?: Record<string, { total: number; undecided: number }> } | null>(null)
   const [error, setError] = useState('')
   const [open, setOpen] = useState<string | null>(null)
   const [rejudge, setRejudge] = useState<{ busy: boolean; note: string }>({ busy: false, note: '' })
@@ -47,6 +48,8 @@ export default function LabHome() {
   const [newUrl, setNewUrl] = useState('')
   const [scanning, setScanning] = useState('')
   const [tab, setTab] = useState<Source>('test')
+  // teaching examples per checkpoint (Louis's past corrections, shown to the AI once measured)
+  const [teach, setTeach] = useState<Record<string, LabTeachSet>>({})
 
   /** Test scan of any URL from the lab: Live and Draft checkpoints, saved here for labelling (2 to 3 minutes). */
   const startScan = async (e: React.FormEvent) => {
@@ -96,11 +99,16 @@ export default function LabHome() {
     }
   }
 
-  const load = (k: string) =>
-    fetch(api(`/lab/scans${k ? `?key=${encodeURIComponent(k)}` : ''}`))
+  const load = (k: string) => {
+    fetch(api(`/lab/teach${k ? `?key=${encodeURIComponent(k)}` : ''}`))
+      .then((r) => (r.ok ? r.json() : { sets: [] }))
+      .then((d: { sets?: LabTeachSet[] }) => setTeach(Object.fromEntries((d.sets || []).map((s) => [s.checkpoint, s]))))
+      .catch(() => {})
+    return fetch(api(`/lab/scans${k ? `?key=${encodeURIComponent(k)}` : ''}`))
       .then(async (r) => (r.ok ? r.json() : Promise.reject(new Error((await r.json().catch(() => ({})))?.error || String(r.status)))))
       .then(setData)
       .catch((e) => setError(String(e.message || e)))
+  }
 
   useEffect(() => {
     const k = new URLSearchParams(window.location.search).get('key') || ''
@@ -112,11 +120,36 @@ export default function LabHome() {
   const runRejudge = async () => {
     setRejudge({ busy: true, note: 'Judging every test scan again with the current Airtable definitions…' })
     try {
-      const r = await fetch(api(`/lab/rejudge${key ? `?key=${encodeURIComponent(key)}` : ''}`), { method: 'POST' })
-      const d = await r.json()
-      if (!r.ok) throw new Error(d.error || String(r.status))
-      type Res = { ok: boolean; error?: string; before?: { agree: number; labelled: number } | null; after?: { agree: number; labelled: number } | null }
-      const res = d.scans as Res[]
+      type Res = { id?: string; ok: boolean; error?: string; before?: { agree: number; labelled: number } | null; after?: { agree: number; labelled: number } | null }
+      const kq = key ? `&key=${encodeURIComponent(key)}` : ''
+      // a reply that is not JSON (the host's own timeout or error page) becomes a readable error
+      const post = async (qs: string) => {
+        const r = await fetch(api(`/lab/rejudge?${qs}${kq}`), { method: 'POST' })
+        const text = await r.text()
+        let d: Record<string, unknown> = {}
+        try { d = JSON.parse(text) } catch { throw new Error(`server error ${r.status}: ${text.replace(/\s+/g, ' ').slice(0, 80)}`) }
+        if (!r.ok) throw new Error(String(d.error || r.status))
+        return d
+      }
+      // which scans, with the Airtable definitions read once for the run; then one scan per request,
+      // 3 at a time: all of them in one request ran past the server's 300 s limit
+      const list = await post('list=1')
+      const ids = (list.ids as string[]) || []
+      const res: Res[] = []
+      let next = 0
+      const worker = async () => {
+        while (next < ids.length) {
+          const id = ids[next++]
+          try {
+            const d = await post(`id=${encodeURIComponent(id)}&since=${list.since}`)
+            res.push(...((d.scans as Res[]) || []))
+          } catch (e) {
+            res.push({ id, ok: false, error: `${id}: ${(e as Error).message}` })
+          }
+          setRejudge({ busy: true, note: `Re-judging with the current Airtable definitions: ${res.length} of ${ids.length} scans done…` })
+        }
+      }
+      await Promise.all([worker(), worker(), worker()])
       const sum = (k: 'before' | 'after') => res.reduce((a, x) => ({ agree: a.agree + (x[k]?.agree || 0), labelled: a.labelled + (x[k]?.labelled || 0) }), { agree: 0, labelled: 0 })
       const b = sum('before')
       const a = sum('after')
@@ -188,6 +221,10 @@ export default function LabHome() {
               Second opinion on labelled scans
             </button>
             <Link href={`/lab/disputes${q}`} className="cxo-btn cxo-btn-ghost">Disputes →</Link>
+            <Link href={`/lab/unsure${q}`} className="cxo-btn cxo-btn-ghost">Unsure →</Link>
+            <Link href={`/lab/calibration${q}`} className="cxo-btn cxo-btn-ghost">Calibration →</Link>
+
+            <Link href={`/lab/flags${q}`} className="cxo-btn cxo-btn-ghost">Flags →</Link>
             {/* accuracy, verdict and written lessons onto every checkpoint in Airtable (also runs daily) */}
             <button type="button" className="cxo-btn cxo-btn-ghost" disabled={rejudge.busy} onClick={async () => {
               setRejudge({ busy: true, note: 'Writing the lab numbers and lessons to Airtable…' })
@@ -309,6 +346,10 @@ export default function LabHome() {
                           {VERDICT_LABEL[a.verdict]}
                         </span>
                         {a.flips > 0 && <span className="text-xs text-[var(--result-fail-fg)]">{a.flips} unstable</span>}
+                        <span className="w-24 text-right text-xs text-[var(--text-muted)]" title="Flagged by store owners (This looks wrong) in the last 30 days">
+                          {data.flags30?.[a.id]?.total ? <>{data.flags30[a.id].total} flag{data.flags30[a.id].total === 1 ? '' : 's'}{data.flags30[a.id].undecided ? <b className="text-[var(--text)]"> ({data.flags30[a.id].undecided} new)</b> : ''}</> : '–'}
+                        </span>
+                        <TeachSummary set={teach[a.id]} />
                         <span className="w-36 text-right text-sm text-[var(--text-muted)]" title="Stores where the scanner could not check this one are left out of the score">
                           {a.agree}/{a.labelled}
                           {a.unknown ? ` · ${a.unknown} not checked` : ''}
@@ -334,7 +375,13 @@ export default function LabHome() {
                               Move to audit only
                             </button>
                             {acting[a.id] && <span className="text-xs text-[var(--text-muted)]">{acting[a.id]}</span>}
+                            {!!data.flags30?.[a.id]?.total && (
+                              <Link href={`/lab/flags${q ? `${q}&` : '?'}checkpoint=${encodeURIComponent(a.id)}`} className="text-sm underline">
+                                See its flags →
+                              </Link>
+                            )}
                           </div>
+                          <TeachBlock checkpoint={a.id} set={teach[a.id]} labKey={key} onChange={(s) => setTeach((t) => { const n = { ...t }; if (s) n[a.id] = s; else delete n[a.id]; return n })} />
                           {a.mismatches.length === 0 && <span className="text-[var(--text-muted)]">No disagreement with your labels.</span>}
                           {a.mismatches.map((m, i) => (
                             <Link key={i} href={`/lab/${m.scan}${q ? `${q}&` : '?'}compare=1#${a.id}`} className="flex gap-3 hover:underline">

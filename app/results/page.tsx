@@ -6,6 +6,7 @@ import { motion } from 'framer-motion'
 import { ChevronDown } from 'lucide-react'
 import { z } from 'zod'
 import { CheckpointResultBody } from '../components/CheckpointResultBody'
+import { FlagLink } from '../components/FlagLink'
 import { YourPath } from '../components/YourPath'
 import { LockedFindings } from '../components/LockedFindings'
 import { LockedRow, FullStoreOffer, LockedBlock } from '../components/PitchMockups'
@@ -155,6 +156,8 @@ function ResultsView() {
   // the paid report hidden from the public (lib/paidReport): no locked rows, offer or report pitch
   const [gate, setGate] = useState<'' | 'b' | 'cd'>(PAID_REPORT_PUBLIC ? 'cd' : '')
   const [labId, setLabId] = useState<string | null>(null)
+  // the scan's job (email link ?id=, or the scan this browser just ran): what a "This looks wrong" flag points at
+  const [jobId, setJobId] = useState('')
   // the 1-hour offer after the first free scan (server-side; lab scans see the regular price)
   const offer = useOffer(email, !labId)
   // can the full report check this store's cart and checkout? (lib/fullReport/eligible): if not, we don't sell it
@@ -178,6 +181,7 @@ function ResultsView() {
       // the free scan is counted against every Live check on the store (the full report), never per page
       fetch(api('/report-coverage?lite=1')).then((r) => r.json()).then((c: { total?: number }) => c?.total && setPageTotal(c.total)).catch(() => {})
       setLabId(localStorage.getItem('scanLabId'))
+      setJobId(new URLSearchParams(window.location.search).get('id') || localStorage.getItem('scanJobId') || '')
       const g = new URLSearchParams(window.location.search).get('gate')
       if (PAID_REPORT_PUBLIC && (g === 'b' || g === 'cd')) setGate(g)
       else if (g === 'a') setGate('')
@@ -542,6 +546,7 @@ function ResultsView() {
                                 <p className="whitespace-pre-wrap text-sm leading-relaxed text-[var(--text)]">{r.reason}</p>
                               </div>
                               {r.checkpoint && <CheckpointResultBody checkpoint={r.checkpoint} passed={r.passed} />}
+                              {jobId && !r.ruleId.startsWith('teaser-') && <FlagLink jobId={jobId} checkpoint={r.ruleId} />}
                             </div>
                           </div>
                         )}

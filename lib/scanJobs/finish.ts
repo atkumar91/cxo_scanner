@@ -61,6 +61,20 @@ export function resultsEmailFor(job: ScanJob, snap: ScanSnapshot, opts: { report
   })
 }
 
+/** Most checks of a free scan could not run (model or capture problem): never mail a lead a score built
+ *  on a few checks; tell info@cxo.studio instead so the scan can be fixed and run again. */
+export async function alertLowCoverage(job: ScanJob, snap: ScanSnapshot): Promise<boolean> {
+  const rows = (snap.results || []) as { status?: string }[]
+  const esc = (x: string) => x.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
+  const r = await sendEmail({
+    to: 'info@cxo.studio',
+    subject: `Scan problem: ${rows.filter((x) => x.status === 'unknown').length}/${rows.length} checks could not run (${snap.scanUrl || job.url})`,
+    html: `<p>The scan for ${esc(job.email)} on ${esc(snap.scanUrl || job.url)} could not run most checks, so no results email was sent to the lead. Check the Vercel logs for /api/scan (model errors), fix, and run it again.</p>`,
+    text: `The scan for ${job.email} on ${snap.scanUrl || job.url} could not run most checks, so no results email was sent. Check the Vercel logs for /api/scan, fix, and run it again.`,
+  }).catch(() => ({ sent: false }))
+  return r.sent
+}
+
 /** Store the finished scan and send the email; a second finisher (browser after server, or the reverse) does nothing. */
 export async function finishJob(job: ScanJob, snap: ScanSnapshot): Promise<{ stored: boolean; emailed: boolean }> {
   const done = await completeJob(job.id, snap)
@@ -68,17 +82,7 @@ export async function finishJob(job: ScanJob, snap: ScanSnapshot): Promise<{ sto
   if (!(await markEmailed(job.id))) return { stored: true, emailed: false }
   // most checks failed to run (model or capture problem): never mail a lead a score built on a few
   // checks; tell Louis instead so the scan can be fixed and run again
-  if (lowCoverage((snap.results || []) as { status?: string }[])) {
-    const rows = (snap.results || []) as { status?: string }[]
-    const esc = (x: string) => x.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
-    const r = await sendEmail({
-      to: 'info@cxo.studio',
-      subject: `Scan problem: ${rows.filter((x) => x.status === 'unknown').length}/${rows.length} checks could not run (${snap.scanUrl || done.url})`,
-      html: `<p>The scan for ${esc(done.email)} on ${esc(snap.scanUrl || done.url)} could not run most checks, so no results email was sent to the lead. Check the Vercel logs for /api/scan (model errors), fix, and run it again.</p>`,
-      text: `The scan for ${done.email} on ${snap.scanUrl || done.url} could not run most checks, so no results email was sent. Check the Vercel logs for /api/scan, fix, and run it again.`,
-    }).catch(() => ({ sent: false }))
-    return { stored: true, emailed: r.sent }
-  }
+  if (lowCoverage((snap.results || []) as { status?: string }[])) return { stored: true, emailed: await alertLowCoverage(done, snap) }
   const eligible = await reportEligibility(snap.scanUrl || done.url).catch(() => ({ ok: true }))
   const mail = resultsEmailFor(done, snap, { reportOk: eligible.ok })
   const r = await sendEmail({ to: done.email, ...mail })

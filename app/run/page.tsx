@@ -512,6 +512,7 @@ export default function Home() {
     };
 
     setProgress({ current: 0, total: progressTotalUnits });
+    const scanStart = performance.now();
 
     const ScanResultsSchema = z.array(
       z.object({
@@ -569,6 +570,7 @@ export default function Home() {
         const tauMs = Math.max(20_000, batch.rules.length * 800);
         const startedAt = performance.now();
         let pulseId: number | null = null;
+        let httpStatus: number | undefined;
         try {
           pulseId = window.setInterval(() => {
             const share = 1 - Math.exp(-(performance.now() - startedAt) / tauMs);
@@ -597,6 +599,7 @@ export default function Home() {
             }),
           });
 
+          httpStatus = response.status;
           if (!response.ok) {
             const message = await parseApiErrorMessage(
               response,
@@ -654,9 +657,14 @@ export default function Home() {
             );
           }
 
+          // timing kept on the job (answers.browserTiming): how long this call took, and the server's own split
+          scanJobRef.current?.attempt({ batch: i + 1, attempt, ms: performance.now() - startedAt, ok: true, status: httpStatus });
+          // the capture split by sub-step (open, scroll, cart, mobile…) comes back in diag.stageMs
+          scanJobRef.current?.serverTimings({ ...(data.timings || {}), ...(data.diag?.stageMs ? { stageMs: data.diag.stageMs } : {}) });
           batchSucceeded = true;
           break;
         } catch (err) {
+          scanJobRef.current?.attempt({ batch: i + 1, attempt, ms: performance.now() - startedAt, ok: false, status: httpStatus, error: err instanceof Error ? err.message : String(err) });
           if ((err as { final?: boolean } | null)?.final) throw err;
           lastBatchError = err;
           console.error(
@@ -783,6 +791,8 @@ export default function Home() {
       });
     }
 
+    scanJobRef.current?.mark("scanMs", performance.now() - scanStart);
+    const combineStart = performance.now();
     try {
       const finalResponse = await fetch(api("/scan/combine"), {
         method: "POST",
@@ -794,6 +804,7 @@ export default function Home() {
         }),
       });
 
+      scanJobRef.current?.mark("combineMs", performance.now() - combineStart);
       if (finalResponse.ok) {
         const finalData = await finalResponse.json();
         const validatedResults = z
@@ -1000,12 +1011,12 @@ export default function Home() {
         setAnalyzedUrl(gotComplete.url ?? urlParam);
         setRedirectWarning(gotComplete.redirectWarning ?? null);
       } else {
-        setError("No capture data returned.");
+        // the live preview ended early (heavy page, time limit): the scan runs on its own and shows
+        // its own error card if it fails, so no red banner over a scan that is still working
+        console.warn("Website preview: no capture data returned");
       }
     } catch (err: unknown) {
-      setError(
-        err instanceof Error ? err.message : "An unexpected error occurred.",
-      );
+      // same: a preview-only failure ("detached Frame", capture failed) is logged, not shown as an error
       console.error("Website preview stream error:", err);
       releaseRuleScanGate();
     } finally {
@@ -1030,6 +1041,8 @@ export default function Home() {
     const e = q.get("email");
     // no answers: the questions live on cxo.studio/start
     if (!u || !e) {
+      if (window.location.hostname === "localhost" || window.location.hostname.startsWith("127.")
+    || process.env.NEXT_PUBLIC_VERCEL_ENV === "preview") return;
       const fr = q.get("locale") === "fr" || navigator.language?.startsWith("fr");
       window.location.replace(fr ? START_URL.replace("/start", "/fr/start") : START_URL);
       return;
@@ -1192,6 +1205,9 @@ export default function Home() {
     // register the scan: if this tab closes or goes quiet, the server finishes it and emails the results
     scanJobRef.current?.stop();
     scanJobRef.current = startScanJob({ scanId, email: emailTrimmed, url: urlResult.data! });
+    // where the scan got to, for the job's failed step if it errors
+    let jobStep: "resolve" | "capture" = "resolve";
+    scanJobRef.current?.step("resolve");
 
     try {
       setIsStartingScan(true);
@@ -1208,7 +1224,9 @@ export default function Home() {
         localStorage.removeItem("scanResolvedFrom");
         localStorage.removeItem("scanResolvedHow");
         if (!isTestEmail(emailTrimmed) && detectPageTypeFromUrl(validUrl) !== "product") {
+          const resolveStart = performance.now();
           const r = await fetch(api(`/resolve-product?url=${encodeURIComponent(validUrl)}`));
+          scanJobRef.current?.mark("resolveMs", performance.now() - resolveStart);
           const d = (await r.json().catch(() => null)) as { url?: string; resolved?: boolean; how?: string } | null;
           if (r.ok && d?.resolved && d.url) {
             localStorage.setItem("scanResolvedFrom", validUrl);
@@ -1352,6 +1370,8 @@ export default function Home() {
       const pageOnly = raw.filter((r) => { const ids = (r.pageTypeIds || []).map((x) => x.toLowerCase()); return !(ids.length && ids.every((x) => x === CART)); }).length;
       try { localStorage.setItem("scanPageChecks", String(pageOnly || rulesToUse.length)); } catch {}
       const batches = prepareBatches(validUrl, scanRules);
+      jobStep = "capture";
+      scanJobRef.current?.step("capture");
       await processBatches(batches, { email: emailTrimmed, scanId });
 
       // The preview capture ran alongside the scan; make sure its gate has settled
@@ -1371,8 +1391,11 @@ export default function Home() {
 
     } catch (err) {
       console.error(err);
+      const reason = err instanceof Error && err.message ? err.message : "Something went wrong during the scan.";
+      // the job ends now as failed (clear reason, team alerted), not "running" until the sweeper finds it
+      void scanJobRef.current?.fail(reason, jobStep);
       // back to the card with "Try again" instead of a dead loader
-      setUrlError(err instanceof Error && err.message ? err.message : "Something went wrong during the scan.");
+      setUrlError(reason);
       setShowAnalyze(false);
     } finally {
       // Only reset button loading. Do NOT setShowAnalyze(false) here on success —

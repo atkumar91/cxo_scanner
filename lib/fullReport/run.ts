@@ -7,7 +7,7 @@
 import { createClient as createStuckClient, type SupabaseClient as StuckClient } from '@supabase/supabase-js'
 import { noStoreFetch as stuckFetch } from '@/lib/supabaseFetch'
 import { createHash, randomUUID } from 'crypto'
-import { completeJob, createJob, failJob, getJob, listJobsByPrefix, markEmailed, saveSnapshot, setJobUrl, type ScanJob, type ScanSnapshot } from '@/lib/scanJobs/store'
+import { claimRetry, completeJob, createJob, failJob, getJob, listJobsByPrefix, markEmailed, saveSnapshot, setJobUrl, setStep, type ScanJob, type ScanSnapshot } from '@/lib/scanJobs/store'
 import { getConversionCheckpointRules } from '@/lib/conversionCheckpoints/getCheckpointRules'
 import { saveImage, signedUrls, type ReportImage } from './images'
 import { visionPins } from './visionPins'
@@ -16,7 +16,12 @@ import { areaOf, type ReportArea } from './areas'
 import { previews, selfOrigin } from '@/lib/scanJobs/runServer'
 import { resultsEmailFor } from '@/lib/scanJobs/finish'
 import { sendEmail } from '@/lib/email/send'
+import { ALERT_TO, failAndAlert } from '@/lib/scanJobs/alert'
+import { isTestAlert } from '@/lib/scanJobs/alertCore'
 import { firstLinkedProduct, pickReportPages, type ReportPageKey } from './pages'
+import type { CaptureGap } from '@/lib/scanV2/captureGaps'
+import { isJobStep } from '@/lib/scanJobs/steps'
+import { stuckPagePlan } from '@/lib/scanJobs/sweepRules'
 
 const api = (p: string) => `${selfOrigin()}/scan/api${p}`
 const AREA_ORDER: ReportPageKey[] = ['homepage', 'category', 'product']
@@ -32,6 +37,8 @@ export type ReportPageSnapshot = ScanSnapshot & {
   previewFiles?: { desktop?: string | null; mobile?: string | null }
   /** pins on the cart and checkout screenshots: box in fractions of that image */
   flowPins?: { file: string; findingId: string; box: { x: number; y: number; w: number; h: number } }[]
+  /** cart and checkout pictures the scan could not take, with the reason (product page only) */
+  captureGaps?: CaptureGap[]
 }
 export type ReportSnapshot = ScanSnapshot & { kind: 'report'; pages: { key: ReportPageKey; id: string; status: string }[] }
 
@@ -50,8 +57,8 @@ export async function kickoff(parent: ScanJob): Promise<void> {
     await Promise.all(pages.map((p) => startPageJob(parent, p.key, p.url, p.how || '')))
   } catch (e) {
     console.error('[report] kickoff failed', e)
-    await failJob(parent.id, e instanceof Error ? e.message : 'kickoff failed')
-    await alertTeam(parent, [`The report could not start: ${e instanceof Error ? e.message : 'kickoff failed'}`])
+    // picking the pages
+    await failAndAlert(parent, `The report could not start: ${e instanceof Error ? e.message : 'kickoff failed'}`, 'resolve')
   }
 }
 
@@ -62,7 +69,7 @@ export async function startPageJob(parent: ScanJob, key: ReportPageKey, url: str
     answers: { ...(parent.answers || {}), kind: 'report', page: key, how }, origin: parent.origin,
   })
   const r = await fetch(api('/report/page'), { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-report-key': internalKey() }, body: JSON.stringify({ id: child.id }) }).catch(() => null)
-  if (!r || !r.ok) await failJob(child.id, `page start ${r ? r.status : 'failed'}`)
+  if (!r || !r.ok) await failJob(child.id, `page start ${r ? r.status : 'failed'}`, 'capture')
   return child
 }
 
@@ -73,6 +80,7 @@ export function internalKey(): string {
 
 export async function runPage(job: ScanJob): Promise<void> {
   const parentScanId = job.scan_id.split('__')[0]
+  await setStep(job.id, 'capture') // PageSpeed and checkout run inside the same /api/scan call
   try {
     const pageType = job.answers?.page === 'category' ? 'category' : job.answers?.page === 'homepage' ? 'homepage' : 'product'
     const cp = await fetch(api(`/conversion-checkpoints?pageType=${pageType}`))
@@ -82,11 +90,12 @@ export async function runPage(job: ScanJob): Promise<void> {
     const previewP = previews(job.url)
     let results: unknown[] = []
     let images: ReportImage[] = []
+    let gaps: CaptureGap[] = []
     let lastErr = ''
     for (let attempt = 1; attempt <= 2 && !results.length; attempt++) {
       const res = await fetch(api('/scan'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: job.url, rules, captureScreenshot: true, scanId: job.scan_id, reportJob: job.id }) })
-      const data = (await res.json().catch(() => ({}))) as { results?: unknown[]; error?: string; reportImages?: ReportImage[] }
-      if (res.ok && Array.isArray(data.results)) { results = data.results; images = data.reportImages || []; break }
+      const data = (await res.json().catch(() => ({}))) as { results?: unknown[]; error?: string; reportImages?: ReportImage[]; diag?: { captureGaps?: CaptureGap[] } }
+      if (res.ok && Array.isArray(data.results)) { results = data.results; images = data.reportImages || []; gaps = data.diag?.captureGaps || []; break }
       lastErr = data.error || `scan ${res.status}`
       // the best seller redirects or is gone (sold out, another market): once, another product of the store
       if (res.status === 422 && job.answers?.page === 'product' && attempt === 1 && !job.scan_id.includes('~')) {
@@ -118,6 +127,7 @@ export async function runPage(job: ScanJob): Promise<void> {
       page: (job.answers?.page || 'product') as ReportPageKey, how: job.answers?.how, results, scanUrl: job.url,
       revenue: job.answers?.revenue, aov: job.answers?.aov, cr: job.answers?.cr, locale: job.locale,
       images, previewFiles: { desktop: pd, mobile: pm },
+      ...(job.answers?.page === 'product' && gaps.length ? { captureGaps: gaps } : {}),
     }
     // next step in its own invocation: pin the findings on the page (desktop and mobile)
     await saveSnapshot(job.id, snap)
@@ -126,7 +136,7 @@ export async function runPage(job: ScanJob): Promise<void> {
     await completeJob(job.id, snap)
   } catch (e) {
     console.error('[report] page failed', job.scan_id, e)
-    await failJob(job.id, e instanceof Error ? e.message : 'page failed')
+    await failJob(job.id, e instanceof Error ? e.message : 'page failed', 'capture')
   }
   await finalize(parentScanId)
 }
@@ -137,6 +147,7 @@ type Row = { ruleId: string; ruleTitle: string; reason?: string; passed?: boolea
 export async function locatePage(id: string): Promise<void> {
   const job = await getJob(id)
   if (!job || job.status === 'done' || !job.snapshot) return
+  await setStep(job.id, 'pin')
   const snap = job.snapshot as ReportPageSnapshot
   const parentScanId = job.scan_id.split('__')[0]
   // the second judge runs next to the pins, capped so it never holds the page back
@@ -212,10 +223,10 @@ export async function finalize(parentScanId: string): Promise<void> {
   const parent = all.find((j) => j.scan_id === parentScanId)
   const pages = all.filter((j) => j.scan_id.startsWith(`${parentScanId}__`))
   if (!parent || !pages.length || pages.some((j) => j.status !== 'done' && j.status !== 'failed')) return
+  await setStep(parent.id, 'finalize')
   const ok = pages.filter((j) => j.status === 'done')
   if (!ok.length) {
-    await failJob(parent.id, 'every page failed')
-    await alertTeam(parent, [`The whole report failed: no page could be scanned.`, ...pages.map((j) => `${j.answers?.page}: ${j.error || 'failed'}`)])
+    await failAndAlert(parent, 'every page failed: no page could be scanned', 'finalize', pages.map((j) => `${j.answers?.page} (${j.step || 'unknown step'}): ${j.error || 'failed'}`))
     return
   }
   const order = (k?: string) => AREA_ORDER.indexOf((k || 'product') as ReportPageKey)
@@ -227,6 +238,7 @@ export async function finalize(parentScanId: string): Promise<void> {
   }
   const done = await completeJob(parent.id, snap)
   if (!done || !(await markEmailed(parent.id))) return
+  await setStep(parent.id, 'email')
   const mail = reportEmailFor(done, snap)
   // quiet test reports (batch runs): no "report ready" email, alerts still go out
   const sent = done.answers?.quiet ? { sent: true as const } : await sendEmail({ to: done.email, ...mail })
@@ -261,14 +273,18 @@ async function reportProblems(pages: ScanJob[]): Promise<string[]> {
     else if (v.unknown / v.all >= 0.25) out.push(`${a}: ${v.unknown} of ${v.all} checkpoints "couldn't check".`)
   }
   const product = pages.find((j) => j.answers?.page === 'product')
-  if (product?.status === 'done' && !((product.snapshot as ReportPageSnapshot | null)?.images || []).some((i) => i.role === 'checkout')) out.push('No checkout screenshot was saved.')
+  if (product?.status === 'done') {
+    const snap = product.snapshot as ReportPageSnapshot | null
+    for (const g of snap?.captureGaps || []) out.push(`${g.area === 'cart' ? 'Cart' : 'Checkout'} not captured on ${g.device}: ${g.code}${g.note ? ` (${g.note.slice(0, 140)})` : ''}`)
+    // a report from before captureGaps (or a scan that sent none): the old check still says it
+    if (!snap?.captureGaps && !(snap?.images || []).some((i) => i.role === 'checkout')) out.push('No checkout screenshot was saved.')
+  }
   return out
 }
 
-/** Email the team inbox (FEEDBACK_TO, else EMAIL_REPLY_TO) about a report that needs a human look. */
+/** Email info@cxo.studio about a report that finished but needs a human look (failures: failAndAlert). */
 async function alertTeam(parent: ScanJob, problems: string[]): Promise<void> {
-  const to = process.env.FEEDBACK_TO || process.env.EMAIL_REPLY_TO
-  if (!to) return
+  const to = ALERT_TO
   const paid = /^report_cs_live_/.test(parent.scan_id) ? 'PAID' : /^report_cs_test_/.test(parent.scan_id) ? 'sandbox order' : 'test report'
   let store = parent.url
   try { store = new URL(/^https?:/i.test(store) ? store : `https://${store}`).hostname.replace(/^www\./, '') } catch { /* keep */ }
@@ -276,7 +292,7 @@ async function alertTeam(parent: ScanJob, problems: string[]): Promise<void> {
   const esc = (x: string) => x.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
   const res = await sendEmail({
     to, replyTo: parent.email,
-    subject: `Report needs a look · ${store} · ${paid}`,
+    subject: `${isTestAlert(parent) ? '[TEST] ' : ''}Report needs a look · ${store} · ${paid}`,
     text: [`${store} (${paid}) needs a human look:`, '', ...problems.map((p) => `- ${p}`), '', `Report: ${link}`, 'Reply to this email to write to the buyer.'].join('\n'),
     html: `<p><b>${esc(store)}</b> (${esc(paid)}) needs a human look:</p><ul>${problems.map((p) => `<li>${esc(p)}</li>`).join('')}</ul><p><a href="${esc(link)}">Open the report</a><br>Reply to this email to write to the buyer.</p>`,
   }).catch((e) => ({ sent: false, error: String(e) }))
@@ -296,13 +312,20 @@ export async function sweepStuckReports(): Promise<string[]> {
   const out: string[] = []
   const quiet = new Date(Date.now() - 8 * 60_000).toISOString()
   const since = new Date(Date.now() - 2 * 24 * 3600_000).toISOString()
-  const { data, error } = await stuckDb().from('scan_jobs').select('id,scan_id,status,updated_at')
+  // `*`, not a column list: `attempts` and `step` only exist once supabase/scan_jobs_reliability.sql is run
+  const { data, error } = await stuckDb().from('scan_jobs').select('*')
     .like('scan_id', 'report_%').in('status', ['running', 'server']).lt('updated_at', quiet).gte('created_at', since).limit(200)
   if (error) throw new Error(error.message)
   const parents = new Set<string>()
-  for (const j of (data || []) as { id: string; scan_id: string }[]) {
+  for (const j of (data || []) as ScanJob[]) {
     if (j.scan_id.includes('__')) {
-      await failJob(j.id, 'timed out (no answer for 8 minutes)')
+      // retry once, then fail (Ticket 2, point 6): the page runs again in its own function; the report waits
+      // for it (finalize closes only when no page is open). Its next timeout fails it.
+      if (stuckPagePlan(j) === 'retry' && (await retryPage(j, quiet))) {
+        out.push(`page ${j.scan_id} timed out, running it once more`)
+        continue
+      }
+      await failJob(j.id, `timed out (no answer for 8 minutes${(j.attempts || 0) > 0 ? ', after a retry' : ''})`, isJobStep(j.step) ? j.step : 'capture')
       parents.add(j.scan_id.split('__')[0])
       out.push(`page ${j.scan_id} timed out`)
     } else parents.add(j.scan_id)
@@ -314,8 +337,7 @@ export async function sweepStuckReports(): Promise<string[]> {
     if (!parent || parent.status === 'done' || parent.status === 'failed') continue
     if (!pages.length) {
       // kickoff died before creating any page
-      await failJob(parent.id, 'never started (no page after 8 minutes)')
-      await alertTeam(parent, ['The report never started: no page was created within 8 minutes.'])
+      await failAndAlert(parent, 'never started (no page after 8 minutes)', 'resolve')
       out.push(`report ${p} never started`)
       continue
     }
@@ -323,6 +345,20 @@ export async function sweepStuckReports(): Promise<string[]> {
     out.push(`report ${p} closed`)
   }
   return out
+}
+
+/** Claim a timed-out report page for its one retry (attempts + 1) and start it again. False: fail it as before
+ *  (claimed by another sweep, no `attempts` column because the migration is not run, or the start failed). */
+async function retryPage(j: ScanJob, quietBefore: string): Promise<boolean> {
+  try {
+    const claimed = await claimRetry({ id: j.id, status: j.status, attempts: j.attempts }, 'running', quietBefore)
+    if (!claimed) return false
+    const r = await fetch(api('/report/page'), { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-report-key': internalKey() }, body: JSON.stringify({ id: j.id }) }).catch(() => null)
+    return Boolean(r && r.ok)
+  } catch (e) {
+    console.warn('[report] page retry not possible, failing it:', j.scan_id, e instanceof Error ? e.message : String(e))
+    return false
+  }
 }
 
 let stuckClient: StuckClient | null = null

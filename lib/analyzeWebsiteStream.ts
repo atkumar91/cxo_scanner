@@ -2,6 +2,7 @@ import type { Page } from 'puppeteer-core'
 import { NextRequest } from 'next/server'
 import { cleanPage } from '@/lib/scanV2/capture'
 import { launchPuppeteerBrowser } from '@/lib/puppeteer/launchPuppeteer'
+import { isPageResetError, needsFreshTab } from '@/lib/previewRetry'
 
 export interface AnalyzeWebsiteStreamBody {
   url: string
@@ -92,14 +93,61 @@ async function pageLooksBlocked(page: Page): Promise<boolean> {
   }
 }
 
+/** A reload or redirect under us, including a swapped main frame ("detached Frame", Ticket 2 P2-07). */
 function isExecutionContextResetError(error: unknown): boolean {
-  const msg = error instanceof Error ? error.message : String(error ?? '')
-  const lower = msg.toLowerCase()
-  return (
-    lower.includes('execution context was destroyed') ||
-    lower.includes('cannot find context with specified id') ||
-    lower.includes('execution context is not available')
-  )
+  return isPageResetError(error)
+}
+
+/** Upper bound for the second mobile try in a new tab, so a store that keeps failing can't slow the preview much. */
+const FRESH_TAB_MOBILE_MS = 25_000
+
+/**
+ * Second try for the mobile shot when the shared tab failed (page reset, tab closed): a new tab at the
+ * mobile size on the page we already reached. Returns null on any failure: the caller keeps the desktop frame.
+ */
+async function mobileShotInFreshTab(
+  browser: Awaited<ReturnType<typeof launchPuppeteerBrowser>>,
+  targetUrl: string,
+): Promise<string | null> {
+  let tab: Page | null = null
+  const attempt = async (): Promise<string | null> => {
+    tab = await browser.newPage()
+    await tab.evaluateOnNewDocument(() => {
+      Object.defineProperty(navigator, 'webdriver', { get: () => false, configurable: true })
+    })
+    await tab.setViewport(MOBILE_VIEWPORT)
+    await tab.setExtraHTTPHeaders({ 'Accept-Language': 'en-GB,en;q=0.9' })
+    await tab.setUserAgent(
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+    )
+    await tab.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 15_000 })
+    await tab.waitForFunction(() => document.readyState === 'complete', { timeout: READY_COMPLETE_WAIT_MS }).catch(() => {})
+    await sleep(POST_NAV_SETTLE_MS)
+    const t = tab
+    if (await pageLooksLikeCloudflareChallenge(t)) return null
+    await cleanPage(t, { unroll: false }).catch(() => {})
+    const b64 = (await retryOnContextReset(t, 'fresh-tab mobile screenshot', async () =>
+      (await t.screenshot({ type: 'jpeg', quality: 82, encoding: 'base64', fullPage: false })) as string,
+    )) as string
+    return `data:image/jpeg;base64,${b64}`
+  }
+  // the attempt keeps its own catch: after the time cap wins, closing the tab makes it fail, and that must not
+  // become an unhandled rejection
+  const run = attempt().catch((err) => {
+    console.warn('[analyzeWebsiteStream] fresh-tab mobile shot failed, keeping desktop frame:', err)
+    return null
+  })
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      run,
+      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), FRESH_TAB_MOBILE_MS) }),
+    ])
+  } finally {
+    clearTimeout(timer)
+    const t = tab as Page | null
+    if (t) await t.close().catch(() => {})
+  }
 }
 
 async function stabilizeAfterPossibleNavigation(page: Page): Promise<void> {
@@ -403,7 +451,13 @@ export async function analyzeWebsiteStream(request: NextRequest): Promise<Respon
             mobileDataUrl = `data:image/jpeg;base64,${mobB64}`
           }
         } catch (mobileErr) {
-          console.warn('Mobile viewport capture failed, using desktop frame for both:', mobileErr)
+          console.warn('Mobile viewport capture failed on the shared tab:', mobileErr)
+          // the store reloaded or redirected (detached frame) or the tab closed: once more in a new tab
+          if (needsFreshTab(mobileErr)) {
+            const fresh = await mobileShotInFreshTab(browser, finalUrl)
+            if (fresh) mobileDataUrl = fresh
+            else console.warn('Fresh-tab mobile shot failed too, using desktop frame for both')
+          }
         } finally {
           try {
             await page.setViewport(DESKTOP_VIEWPORT)

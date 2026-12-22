@@ -55,6 +55,8 @@ export default function GridLabelling() {
   const [saving, setSaving] = useState<Record<string, boolean>>({})
   const [asking, setAsking] = useState<Record<string, boolean>>({})
   const [showDef, setShowDef] = useState(true)
+  // Blind by default (ticket 5): each card hides the scanner's answer until it is labelled. Review shows all.
+  const [blind, setBlind] = useState(true)
 
   const qs = useCallback((extra: Record<string, string> = {}) => {
     const q = new URLSearchParams(extra)
@@ -123,9 +125,18 @@ export default function GridLabelling() {
                   {measured && ' · measured by code'}
                 </p>
               </div>
-              <button type="button" onClick={() => setShowDef((v) => !v)} className="self-start text-[13px] font-semibold text-[var(--text-muted)] underline">
-                {showDef ? 'Hide' : 'Show'} the definition
-              </button>
+              <div className="flex flex-wrap items-center gap-4">
+                <button type="button" onClick={() => setShowDef((v) => !v)} className="text-[13px] font-semibold text-[var(--text-muted)] underline">
+                  {showDef ? 'Hide' : 'Show'} the definition
+                </button>
+                <div role="group" aria-label="Labelling mode" className="inline-flex gap-0.5 rounded-[var(--radius-pill)] bg-[var(--surface-muted)] p-[3px]">
+                  {([true, false] as const).map((b) => (
+                    <button key={String(b)} type="button" aria-pressed={blind === b} onClick={() => setBlind(b)} className={`rounded-[var(--radius-pill)] px-3 py-1 text-[13px] font-semibold ${blind === b ? 'bg-[var(--surface)] text-[var(--text)] shadow-[var(--shadow-xs)]' : 'text-[var(--text-muted)]'}`}>
+                      {b ? 'Blind' : 'Review'}
+                    </button>
+                  ))}
+                </div>
+              </div>
               {showDef && (
                 <dl className="grid gap-2 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-4 text-sm leading-relaxed sm:grid-cols-3">
                   {[
@@ -168,12 +179,16 @@ export default function GridLabelling() {
                     </div>
 
                     <div className="flex flex-col gap-3 p-4">
-                      <div className="text-[13px] leading-relaxed">
-                        <span className="mr-2 rounded-full px-2 py-0.5 text-[12px] font-semibold" style={{ background: TONE[ai]?.bg, color: TONE[ai]?.fg }}>
-                          Scanner: {WORD[ai] || ai}
-                        </span>
-                        <span className="text-[var(--text-muted)]">{s.answer?.coveredByShopify ? 'Handled by Shopify.' : s.answer?.reason}</span>
-                      </div>
+                      {blind && !s.label ? (
+                        <p className="text-[13px] text-[var(--text-muted)]">Blind: label it first, then the scanner&apos;s answer shows.</p>
+                      ) : (
+                        <div className="text-[13px] leading-relaxed">
+                          <span className="mr-2 rounded-full px-2 py-0.5 text-[12px] font-semibold" style={{ background: TONE[ai]?.bg, color: TONE[ai]?.fg }}>
+                            Scanner: {WORD[ai] || ai}
+                          </span>
+                          <span className="text-[var(--text-muted)]">{s.answer?.coveredByShopify ? 'Handled by Shopify.' : s.answer?.reason}</span>
+                        </div>
+                      )}
 
                       <div className="flex flex-wrap gap-2" role="group" aria-label="Your label">
                         {LABELS.map((l) => {
@@ -218,7 +233,8 @@ export default function GridLabelling() {
             {/* confirm mode: after looking at every card, one click labels the untouched ones with the
                 scanner's answer. Only answers the scanner actually gave (pass, fail, not relevant). */}
             {(() => {
-              const todo = data.stores.filter((s) => !s.label && ['pass', 'fail', 'na'].includes(s.answer?.coveredByShopify ? 'pass' : s.answer?.answer || ''))
+              // never in Blind: it labels from the scanner's answer, which Blind keeps hidden
+              const todo = blind ? [] : data.stores.filter((s) => !s.label && ['pass', 'fail', 'na'].includes(s.answer?.coveredByShopify ? 'pass' : s.answer?.answer || ''))
               return (
                 <div className="flex flex-col items-center gap-2">
                   {todo.length > 0 && (
@@ -232,9 +248,11 @@ export default function GridLabelling() {
                       Scanner is right on the other {todo.length}: label them
                     </button>
                   )}
-                  <p className="max-w-[520px] text-center text-[12px] text-[var(--text-muted)]">
-                    Fix the cards where the scanner is wrong first, then use this for the rest. Cards it couldn’t check stay unlabelled.
-                  </p>
+                  {!blind && (
+                    <p className="max-w-[520px] text-center text-[12px] text-[var(--text-muted)]">
+                      Fix the cards where the scanner is wrong first, then use this for the rest. Cards it couldn’t check stay unlabelled.
+                    </p>
+                  )}
                   <button type="button" onClick={() => load(cp, key)} className="cxo-btn cxo-btn-ghost">
                     Next stores
                   </button>

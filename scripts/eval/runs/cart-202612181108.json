@@ -1,0 +1,488 @@
+{
+ "base": "https://cxo-scanner-git-staging-cxo-studio.vercel.app",
+ "stamp": "202612181108",
+ "stores": [
+  {
+   "id": "brooklinen",
+   "url": "https://brooklinen.com/products/patchwork-quilt",
+   "theme": "Dawn",
+   "seconds": 153,
+   "diag": {
+    "cartView": true,
+    "mobileCartView": false,
+    "cartPage": 0,
+    "mobileCartPage": 0,
+    "checkout": 3,
+    "mobileCheckout": 0,
+    "cartKind": "page",
+    "cart": "one item added, cart now holds 1; the cart icon now shows \"1\"",
+    "checkoutNote": null,
+    "checkoutShippingNote": null,
+    "cartPageNote": null,
+    "mobileCartPageNote": "cart page did not load",
+    "mobileCheckoutNote": "our browser: checkout did not load",
+    "captureGaps": [
+     {
+      "area": "cart",
+      "device": "mobile",
+      "code": "timeout",
+      "note": "one item added, cart now holds 1; the cart icon now shows \"1\"; cart page did not load"
+     },
+     {
+      "area": "checkout",
+      "device": "mobile",
+      "code": "timeout",
+      "note": "our browser: checkout did not load"
+     }
+    ]
+   }
+  },
+  {
+   "id": "thesill",
+   "url": "https://thesill.com/products/plant-of-the-month-club-pet-friendly",
+   "theme": "Horizon (Dawn family); product sold out on 17 Dec",
+   "seconds": 117,
+   "diag": {
+    "cartView": true,
+    "mobileCartView": false,
+    "cartPage": 0,
+    "mobileCartPage": 0,
+    "checkout": 0,
+    "mobileCheckout": 0,
+    "cartKind": "drawer",
+    "cart": "one item added by clicking add to cart (cart count went up)",
+    "checkoutNote": "our browser: checkout did not load",
+    "checkoutShippingNote": null,
+    "cartPageNote": "cart page did not load",
+    "mobileCartPageNote": "mobile visit failed (Connection closed.)",
+    "mobileCheckoutNote": null,
+    "captureGaps": [
+     {
+      "area": "cart",
+      "device": "mobile",
+      "code": "cart_not_opened",
+      "note": "one item added by clicking add to cart (cart count went up); mobile visit failed (Connection closed.)"
+     },
+     {
+      "area": "checkout",
+      "device": "desktop",
+      "code": "timeout",
+      "note": "our browser: checkout did not load"
+     },
+     {
+      "area": "checkout",
+      "device": "mobile",
+      "code": "timeout",
+      "note": "our browser: checkout did not load"
+     }
+    ]
+   }
+  },
+  {
+   "id": "ecoalf",
+   "url": "https://ecoalf.com/products/cale-t-shirt-woman-asteroid-aw25",
+   "theme": "Horizon (Dawn family)",
+   "seconds": 300,
+   "error": "504 An error occurred with your deployment\n\nFUNCTION_INVOCATION_TIMEOUT\n\nbom1::tnfd5-1797592205714-074b53fdc249\n"
+  },
+  {
+   "id": "gigi-store",
+   "url": "https://gigi-store.be/products/laisse-lime",
+   "theme": "Impulse",
+   "seconds": 165,
+   "diag": {
+    "cartView": true,
+    "mobileCartView": true,
+    "cartPage": 1,
+    "mobileCartPage": 2,
+    "checkout": 0,
+    "mobileCheckout": 0,
+    "cartKind": "drawer",
+    "cart": "one item added, cart now holds 1; no number found next to the cart icon in the page code",
+    "checkoutNote": "our browser: no checkout form found (/checkouts/cn/hWNKQTRZH2lgeIraWRt7JUO3/fr-be); page says: Un probl\u00e8me est survenu avec notre syst\u00e8me de paiement Actualisez cette page ou r\u00e9essayez dans quelques minutes Actualiser la page ID de la demande : a6bdbb3608",
+    "checkoutShippingNote": null,
+    "cartPageNote": null,
+    "mobileCartPageNote": null,
+    "mobileCheckoutNote": null,
+    "captureGaps": [
+     {
+      "area": "checkout",
+      "device": "desktop",
+      "code": "no_form",
+      "note": "our browser: no checkout form found (/checkouts/cn/hWNKQTRZH2lgeIraWRt7JUO3/fr-be); page says: Un probl\u00e8me est survenu avec notre syst\u00e8me de paiement Actualisez cette page ou r\u00e9essayez dans quelques minutes Actualiser la page ID de la demande : a6bdbb3608"
+     },
+     {
+      "area": "checkout",
+      "device": "mobile",
+      "code": "no_form",
+      "note": "our browser: no checkout form found (/checkouts/cn/hWNKQTRZH2lgeIraWRt7JUO3/fr-be); page says: Un probl\u00e8me est survenu avec notre syst\u00e8me de paiement Actualisez cette page ou r\u00e9essayez dans quelques minutes Actualiser la page ID de la demande : a6bdbb3608"
+     }
+    ]
+   }
+  },
+  {
+   "id": "snocks",
+   "url": "https://snocks.com/products/ripp-tanktop-damen",
+   "theme": "Prestige-based (theme store id 855)",
+   "seconds": 300,
+   "error": "504 An error occurred with your deployment\n\nFUNCTION_INVOCATION_TIMEOUT\n\nbom1::b9klp-1797592406622-2863a5c29147\n"
+  },
+  {
+   "id": "brightland",
+   "url": "https://brightland.co/products/feast-sage-parsley-thyme-olive-oil",
+   "theme": "Impact (Prestige's maker)",
+   "seconds": 193,
+   "diag": {
+    "cartView": true,
+    "mobileCartView": true,
+    "cartPage": 0,
+    "mobileCartPage": 0,
+    "checkout": 0,
+    "mobileCheckout": 0,
+    "cartKind": "drawer",
+    "cart": "one item added, cart now holds 1; the cart icon now shows \"1\"",
+    "checkoutNote": "our browser: the checkout refused our automated visit (bot check or error page); page says: There was a problem with our checkout Refresh this page or try again in a few minutes Refresh Page Request ID: a6bdc1e3ede49f4e",
+    "checkoutShippingNote": null,
+    "cartPageNote": "no cart page (/cart goes to /)",
+    "mobileCartPageNote": "no cart page (/cart goes to /)",
+    "mobileCheckoutNote": null,
+    "captureGaps": [
+     {
+      "area": "checkout",
+      "device": "desktop",
+      "code": "blocked",
+      "note": "our browser: the checkout refused our automated visit (bot check or error page); page says: There was a problem with our checkout Refresh this page or try again in a few minutes Refresh Page Request ID: a6bdc1e3ede49f4e"
+     },
+     {
+      "area": "checkout",
+      "device": "mobile",
+      "code": "blocked",
+      "note": "our browser: the checkout refused our automated visit (bot check or error page); page says: There was a problem with our checkout Refresh this page or try again in a few minutes Refresh Page Request ID: a6bdc1e3ede49f4e"
+     }
+    ]
+   }
+  },
+  {
+   "id": "cafedesguerriers",
+   "url": "https://cafedesguerriers.fr/products/pack-decouverte",
+   "theme": "Impact (Prestige's maker)",
+   "seconds": 172,
+   "diag": {
+    "cartView": true,
+    "mobileCartView": true,
+    "cartPage": 1,
+    "mobileCartPage": 2,
+    "checkout": 0,
+    "mobileCheckout": 0,
+    "cartKind": "drawer",
+    "cart": "one item added, cart now holds 1; the cart icon now shows \"1\"",
+    "checkoutNote": "our browser: no checkout form found (/checkouts/cn/hWNKQU7szdIiu6pJqU6X9bG7/fr-fr); page says: Un probl\u00e8me est survenu avec notre syst\u00e8me de paiement Actualisez cette page ou r\u00e9essayez dans quelques minutes Actualiser la page ID de la demande : a6bdc6583e",
+    "checkoutShippingNote": null,
+    "cartPageNote": null,
+    "mobileCartPageNote": null,
+    "mobileCheckoutNote": null,
+    "captureGaps": [
+     {
+      "area": "checkout",
+      "device": "desktop",
+      "code": "no_form",
+      "note": "our browser: no checkout form found (/checkouts/cn/hWNKQU7szdIiu6pJqU6X9bG7/fr-fr); page says: Un probl\u00e8me est survenu avec notre syst\u00e8me de paiement Actualisez cette page ou r\u00e9essayez dans quelques minutes Actualiser la page ID de la demande : a6bdc6583e"
+     },
+     {
+      "area": "checkout",
+      "device": "mobile",
+      "code": "no_form",
+      "note": "our browser: no checkout form found (/checkouts/cn/hWNKQU7szdIiu6pJqU6X9bG7/fr-fr); page says: Un probl\u00e8me est survenu avec notre syst\u00e8me de paiement Actualisez cette page ou r\u00e9essayez dans quelques minutes Actualiser la page ID de la demande : a6bdc6583e"
+     }
+    ]
+   }
+  },
+  {
+   "id": "beardbrand",
+   "url": "https://beardbrand.com/products/bold-fortune-classic-beard-bundle",
+   "theme": "Split",
+   "seconds": 301,
+   "error": "504 An error occurred with your deployment\n\nFUNCTION_INVOCATION_TIMEOUT\n\nbom1::tzrr2-1797592707094-34c72bf56276\n"
+  },
+  {
+   "id": "nuori",
+   "url": "https://nuori.com/products/the-at-home-facial-kit",
+   "theme": "Vessel",
+   "seconds": 300,
+   "error": "504 An error occurred with your deployment\n\nFUNCTION_INVOCATION_TIMEOUT\n\nbom1::rjbwv-1797592870512-a2e93be0e2d1\n"
+  },
+  {
+   "id": "packagefreeshop",
+   "url": "https://packagefreeshop.com/products/multi-purpose-cleaning-spray-1",
+   "theme": "Pitch",
+   "seconds": 141,
+   "diag": {
+    "cartView": true,
+    "mobileCartView": true,
+    "cartPage": 1,
+    "mobileCartPage": 2,
+    "checkout": 0,
+    "mobileCheckout": 0,
+    "cartKind": "drawer",
+    "cart": "one item added, cart now holds 1; the cart icon now shows \"1\"",
+    "checkoutNote": "our browser: the checkout refused our automated visit (bot check or error page); page says: There was a problem with our checkout Refresh this page or try again in a few minutes Refresh Page Request ID: a6bdcd57992d65a3",
+    "checkoutShippingNote": null,
+    "cartPageNote": null,
+    "mobileCartPageNote": null,
+    "mobileCheckoutNote": null,
+    "captureGaps": [
+     {
+      "area": "checkout",
+      "device": "desktop",
+      "code": "blocked",
+      "note": "our browser: the checkout refused our automated visit (bot check or error page); page says: There was a problem with our checkout Refresh this page or try again in a few minutes Refresh Page Request ID: a6bdcd57992d65a3"
+     },
+     {
+      "area": "checkout",
+      "device": "mobile",
+      "code": "blocked",
+      "note": "our browser: the checkout refused our automated visit (bot check or error page); page says: There was a problem with our checkout Refresh this page or try again in a few minutes Refresh Page Request ID: a6bdcd57992d65a3"
+     }
+    ]
+   }
+  },
+  {
+   "id": "helmboots",
+   "url": "https://helmboots.com/products/the-knox-black",
+   "theme": "Nimbus",
+   "seconds": 301,
+   "error": "504 An error occurred with your deployment\n\nFUNCTION_INVOCATION_TIMEOUT\n\nbom1::95qpf-1797593148548-749c913641c4\n"
+  },
+  {
+   "id": "tiege",
+   "url": "https://tiege.com/products/deo-copy",
+   "theme": "Broadcast",
+   "seconds": 22,
+   "error": "422 {\"error\":\"This store blocks automated visits, so we could not see the page.\",\"code\":\"blocked\"}"
+  },
+  {
+   "id": "esteden",
+   "url": "https://esteden.be/products/mobitec-rennes-table-rennes-hetre-chene-ou-noyer-sans-allonge",
+   "theme": "Ecomus",
+   "seconds": 301,
+   "error": "504 An error occurred with your deployment\n\nFUNCTION_INVOCATION_TIMEOUT\n\nbom1::zzhs6-1797593192944-545fb196f854\n"
+  },
+  {
+   "id": "cornhole",
+   "url": "https://cornhole.dk/products/cornio-gym-cornhole-traeningsspil",
+   "theme": "custom",
+   "seconds": 187,
+   "diag": {
+    "cartView": true,
+    "mobileCartView": false,
+    "cartPage": 1,
+    "mobileCartPage": 2,
+    "checkout": 3,
+    "mobileCheckout": 0,
+    "cartKind": "drawer",
+    "cart": "one item added, cart now holds 1; the cart icon now shows \"1\"",
+    "checkoutNote": null,
+    "checkoutShippingNote": null,
+    "cartPageNote": null,
+    "mobileCartPageNote": null,
+    "mobileCheckoutNote": "our browser: no checkout form found (/checkouts/cn/hWNKQVUgHNQOq2PTDBZnjcG3/da-dk); page says: Der opstod et problem med vores betalingsproces Opdater siden, eller pr\u00f8v igen om et par minutter Opdater siden Anmodnings-id: a6bddaae6a57f016",
+    "captureGaps": [
+     {
+      "area": "checkout",
+      "device": "mobile",
+      "code": "no_form",
+      "note": "our browser: no checkout form found (/checkouts/cn/hWNKQVUgHNQOq2PTDBZnjcG3/da-dk); page says: Der opstod et problem med vores betalingsproces Opdater siden, eller pr\u00f8v igen om et par minutter Opdater siden Anmodnings-id: a6bddaae6a57f016"
+     }
+    ]
+   }
+  },
+  {
+   "id": "kettleandfire",
+   "url": "https://kettleandfire.com/products/glossy-mug-11oz",
+   "theme": "custom",
+   "seconds": 158,
+   "diag": {
+    "cartView": true,
+    "mobileCartView": true,
+    "cartPage": 1,
+    "mobileCartPage": 2,
+    "checkout": 0,
+    "mobileCheckout": 0,
+    "cartKind": "drawer",
+    "cart": "one item added, cart now holds 1; the cart icon now shows \"12\"",
+    "checkoutNote": "our browser: the checkout refused our automated visit (bot check or error page); page says: There was a problem with our checkout Refresh this page or try again in a few minutes Refresh Page Request ID: a6bdd9a32bbe3a70",
+    "checkoutShippingNote": null,
+    "cartPageNote": null,
+    "mobileCartPageNote": null,
+    "mobileCheckoutNote": null,
+    "captureGaps": [
+     {
+      "area": "checkout",
+      "device": "desktop",
+      "code": "blocked",
+      "note": "our browser: the checkout refused our automated visit (bot check or error page); page says: There was a problem with our checkout Refresh this page or try again in a few minutes Refresh Page Request ID: a6bdd9a32bbe3a70"
+     },
+     {
+      "area": "checkout",
+      "device": "mobile",
+      "code": "blocked",
+      "note": "our browser: the checkout refused our automated visit (bot check or error page); page says: There was a problem with our checkout Refresh this page or try again in a few minutes Refresh Page Request ID: a6bdd9a32bbe3a70"
+     }
+    ]
+   }
+  },
+  {
+   "id": "partakefoods",
+   "url": "https://partakefoods.com/products/girl-scouts-sparkables",
+   "theme": "custom",
+   "seconds": 173,
+   "diag": {
+    "cartView": true,
+    "mobileCartView": true,
+    "cartPage": 1,
+    "mobileCartPage": 2,
+    "checkout": 2,
+    "mobileCheckout": 0,
+    "cartKind": "drawer",
+    "cart": "one item added, cart now holds 1; the cart icon now shows \"1\"",
+    "checkoutNote": null,
+    "checkoutShippingNote": null,
+    "cartPageNote": null,
+    "mobileCartPageNote": null,
+    "mobileCheckoutNote": "our browser: the checkout refused our automated visit (bot check or error page); page says: There was a problem with our checkout Refresh this page or try again in a few minutes Refresh Page Request ID: a6bddee00d0f19ab",
+    "captureGaps": [
+     {
+      "area": "checkout",
+      "device": "mobile",
+      "code": "blocked",
+      "note": "our browser: the checkout refused our automated visit (bot check or error page); page says: There was a problem with our checkout Refresh this page or try again in a few minutes Refresh Page Request ID: a6bddee00d0f19ab"
+     }
+    ]
+   }
+  },
+  {
+   "id": "ohpolly",
+   "url": "https://ohpolly.com/products/vianne-embellished-satin-heeled-mule-in-gold",
+   "theme": "custom",
+   "seconds": 259,
+   "diag": {
+    "cartView": true,
+    "mobileCartView": true,
+    "cartPage": 1,
+    "mobileCartPage": 2,
+    "checkout": 0,
+    "mobileCheckout": 0,
+    "cartKind": "drawer",
+    "cart": "one item added, cart now holds 1; the cart icon now shows \"1\"",
+    "checkoutNote": "our browser: the checkout refused our automated visit (bot check or error page); page says: There was a problem with our checkout Refresh this page or try again in a few minutes Refresh Page Request ID: a6bddeab38c0d9dc",
+    "checkoutShippingNote": null,
+    "cartPageNote": null,
+    "mobileCartPageNote": null,
+    "mobileCheckoutNote": null,
+    "captureGaps": [
+     {
+      "area": "checkout",
+      "device": "desktop",
+      "code": "blocked",
+      "note": "our browser: the checkout refused our automated visit (bot check or error page); page says: There was a problem with our checkout Refresh this page or try again in a few minutes Refresh Page Request ID: a6bddeab38c0d9dc"
+     },
+     {
+      "area": "checkout",
+      "device": "mobile",
+      "code": "blocked",
+      "note": "our browser: the checkout refused our automated visit (bot check or error page); page says: There was a problem with our checkout Refresh this page or try again in a few minutes Refresh Page Request ID: a6bddeab38c0d9dc"
+     }
+    ]
+   }
+  },
+  {
+   "id": "yellowleafhammocks",
+   "url": "https://yellowleafhammocks.com/products/hammock-yacht",
+   "theme": "custom",
+   "seconds": 198,
+   "diag": {
+    "cartView": true,
+    "mobileCartView": false,
+    "cartPage": 1,
+    "mobileCartPage": 2,
+    "checkout": 0,
+    "mobileCheckout": 0,
+    "cartKind": "drawer",
+    "cart": "one item added, cart now holds 1; the cart icon now shows \"1\"",
+    "checkoutNote": "our browser: the checkout refused our automated visit (bot check or error page); page says: There was a problem with our checkout Refresh this page or try again in a few minutes Refresh Page Request ID: a6bde1921d49a8cb",
+    "checkoutShippingNote": null,
+    "cartPageNote": null,
+    "mobileCartPageNote": null,
+    "mobileCheckoutNote": null,
+    "captureGaps": [
+     {
+      "area": "checkout",
+      "device": "desktop",
+      "code": "blocked",
+      "note": "our browser: the checkout refused our automated visit (bot check or error page); page says: There was a problem with our checkout Refresh this page or try again in a few minutes Refresh Page Request ID: a6bde1921d49a8cb"
+     },
+     {
+      "area": "checkout",
+      "device": "mobile",
+      "code": "blocked",
+      "note": "our browser: the checkout refused our automated visit (bot check or error page); page says: There was a problem with our checkout Refresh this page or try again in a few minutes Refresh Page Request ID: a6bde1921d49a8cb"
+     }
+    ]
+   }
+  },
+  {
+   "id": "tiptoe",
+   "url": "https://tiptoe.fr/products/table-ronde-new-modern-noyer-eco-certifie",
+   "theme": "custom",
+   "seconds": 21,
+   "error": "422 {\"error\":\"We couldn't read this page: it kept reloading or blocked our visit. Try again, or try another product URL.\",\"code\":\"unreachable\"}"
+  },
+  {
+   "id": "gymshark",
+   "url": "https://gymshark.com/products/gymshark-storm-seamless-leggings-leggings-purple-aw26",
+   "theme": "custom (GS2)",
+   "seconds": 110,
+   "diag": {
+    "cartView": false,
+    "mobileCartView": false,
+    "cartPage": 0,
+    "mobileCartPage": 0,
+    "checkout": 0,
+    "mobileCheckout": 0,
+    "cartKind": null,
+    "cart": "not a Shopify product endpoint (404, page: Gymshark Storm Seamless Leggings - Cherr)",
+    "checkoutNote": null,
+    "checkoutShippingNote": null,
+    "cartPageNote": null,
+    "mobileCartPageNote": null,
+    "mobileCheckoutNote": null,
+    "captureGaps": [
+     {
+      "area": "cart",
+      "device": "desktop",
+      "code": "not_shopify",
+      "note": "not a Shopify product endpoint (404, page: Gymshark Storm Seamless Leggings - Cherr)"
+     },
+     {
+      "area": "cart",
+      "device": "mobile",
+      "code": "not_shopify",
+      "note": "not a Shopify product endpoint (404, page: Gymshark Storm Seamless Leggings - Cherr)"
+     },
+     {
+      "area": "checkout",
+      "device": "desktop",
+      "code": "not_run",
+      "note": ""
+     },
+     {
+      "area": "checkout",
+      "device": "mobile",
+      "code": "not_run",
+      "note": ""
+     }
+    ]
+   }
+  }
+ ]
+}

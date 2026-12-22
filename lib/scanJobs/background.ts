@@ -9,13 +9,18 @@
 // full test scans with Draft checkpoints. CXO studio's other addresses go through it, like customers.
 import { randomUUID } from 'crypto'
 import { selfOrigin } from './runServer'
-import { createJob, completeJob, failJob, getJob, markEmailed, mergeAnswers, moveStatus, setJobEmail, updateDoneSnapshot, type ScanJob, type ScanSnapshot } from './store'
-import { resultsEmailFor } from './finish'
+import { createJob, completeJob, getJob, markEmailed, mergeAnswers, moveStatus, setJobEmail, setStep, updateDoneSnapshot, type ScanJob, type ScanSnapshot } from './store'
+import type { JobStep } from './steps'
+import { alertLowCoverage, resultsEmailFor } from './finish'
+import { lowCoverage } from '@/lib/report'
+import { failAndAlert } from './alert'
 import { deleteEvidence } from './evidence'
 import { detectPageTypeFromUrl } from '@/lib/conversionCheckpoints/pageType'
 import { reportEligibility } from '@/lib/fullReport/eligible'
 import { sendEmail } from '@/lib/email/send'
 import { registerScan } from '@/lib/usage/scanLimit'
+import { saveLeadScan } from '@/lib/leads/store'
+import { leadScanFromJob } from '@/lib/leads/fromJob'
 
 const api = (p: string) => `${selfOrigin()}/scan/api${p}`
 const CART = 'recdyiscpsbfrbbha'
@@ -39,7 +44,9 @@ export async function startBackgroundScan(input: { url: string; locale: 'en' | '
 
 /** Step 1, at the URL: find the product page, take it and keep it. Then judge if the visitor is already at the email. */
 export async function captureInBackground(job: ScanJob): Promise<void> {
+  let step: JobStep = 'resolve'
   try {
+    await setStep(job.id, step)
     let url = abs(job.url)
     let resolvedFrom: string | undefined
     let resolvedHow: string | undefined
@@ -53,6 +60,7 @@ export async function captureInBackground(job: ScanJob): Promise<void> {
     }
     await mergeAnswers(job.id, { scanUrl: url, resolvedFrom, resolvedHow })
     const rules = await rulesFor(url)
+    await setStep(job.id, (step = 'capture'))
     let lastErr = ''
     for (let attempt = 1; attempt <= 2; attempt++) {
       const res = await fetch(api('/scan'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url, rules, scanId: job.scan_id, phase: 'capture' }) })
@@ -61,20 +69,22 @@ export async function captureInBackground(job: ScanJob): Promise<void> {
       lastErr = d.error || `capture ${res.status}`
       if (res.status === 422) break // the page can't be scanned: retrying won't help
     }
-    if (lastErr) return failJob(job.id, lastErr)
+    if (lastErr) return failAndAlert(job, lastErr, 'capture')
     await moveStatus(job.id, 'capturing', 'captured')
     const fresh = await getJob(job.id)
     if (fresh?.answers?.judge) await judgeInBackground(fresh)
   } catch (e) {
     console.error('[bg-scan] capture failed', job.id, e)
-    await failJob(job.id, e instanceof Error ? e.message : String(e))
+    await failAndAlert(job, e instanceof Error ? e.message : String(e), step)
   }
 }
 
 /** The URL step: find the product page, capture it and judge it in one call; store the scan. */
 export async function runInBackground(job: ScanJob): Promise<void> {
   const t0 = Date.now()
+  let step: JobStep = 'resolve'
   try {
+    await setStep(job.id, step)
     let url = abs(job.url)
     let resolvedFrom: string | undefined
     let resolvedHow: string | undefined
@@ -92,6 +102,7 @@ export async function runInBackground(job: ScanJob): Promise<void> {
     const pageOnly = rules.filter((r) => { const ids = (r.pageTypeIds || []).map((x) => x.toLowerCase()); return !(ids.length && ids.every((x) => x === CART)) }).length
     let data: { results?: unknown[]; currency?: string; previews?: { desktop: string | null; mobile: string | null }; timings?: Record<string, unknown>; error?: string } = {}
     let status = 0
+    await setStep(job.id, (step = 'capture'))
     for (let attempt = 1; attempt <= 2; attempt++) {
       if (attempt === 2) await moveStatus(job.id, 'judging', 'capturing').catch(() => false)
       const res = await fetch(api('/scan'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url, rules, scanId: job.scan_id, jobId: job.id, phase: 'both' }) })
@@ -100,7 +111,10 @@ export async function runInBackground(job: ScanJob): Promise<void> {
       if (res.ok && Array.isArray(data.results)) break
       if (res.status === 422) break // the page can't be scanned: retrying won't help
     }
-    if (!Array.isArray(data.results) || !data.results.length) return failJob(job.id, data.error || `scan ${status}`)
+    // one call captures and judges: a 422 is the page that can't be captured, anything else the judge
+    if (!Array.isArray(data.results) || !data.results.length) return failAndAlert(job, data.error || `scan ${status}`, status === 422 ? 'capture' : 'judge')
+    step = 'judge'
+    await setStep(job.id, 'judge')
     let results = data.results
     const t2 = Date.now()
     try {
@@ -121,7 +135,7 @@ export async function runInBackground(job: ScanJob): Promise<void> {
     if (done && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(done.email)) await sendResultsOnce(done)
   } catch (e) {
     console.error('[bg-scan] scan failed', job.id, e)
-    await failJob(job.id, e instanceof Error ? e.message : String(e))
+    await failAndAlert(job, e instanceof Error ? e.message : String(e), step)
   }
 }
 
@@ -134,6 +148,7 @@ export async function requestJudge(job: ScanJob): Promise<void> {
 /** Step 2: the AI judges the kept capture; the scan is stored, and emailed if the email is in. */
 export async function judgeInBackground(job: ScanJob): Promise<void> {
   if (!(await moveStatus(job.id, 'captured', 'judging'))) return // not captured yet, or already judging
+  await setStep(job.id, 'judge')
   try {
     const url = job.answers?.scanUrl || abs(job.url)
     const rules = await rulesFor(url)
@@ -145,7 +160,7 @@ export async function judgeInBackground(job: ScanJob): Promise<void> {
       if (res.ok && Array.isArray(data.results)) break
       if (res.status === 409 || res.status === 422) break
     }
-    if (!Array.isArray(data.results) || !data.results.length) return failJob(job.id, data.error || 'judge failed')
+    if (!Array.isArray(data.results) || !data.results.length) return failAndAlert(job, data.error || 'judge failed', 'judge')
     let results = data.results
     try {
       const c = await fetch(api('/scan/combine'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ results }) })
@@ -164,7 +179,7 @@ export async function judgeInBackground(job: ScanJob): Promise<void> {
     if (done && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(done.email)) await sendResultsOnce(done)
   } catch (e) {
     console.error('[bg-scan] judge failed', job.id, e)
-    await failJob(job.id, e instanceof Error ? e.message : String(e))
+    await failAndAlert(job, e instanceof Error ? e.message : String(e), 'judge')
   }
 }
 
@@ -172,6 +187,13 @@ export async function judgeInBackground(job: ScanJob): Promise<void> {
 async function sendResultsOnce(job: ScanJob): Promise<void> {
   if (job.status !== 'done' || !job.snapshot || !job.email) return
   if (!(await markEmailed(job.id))) return
+  await setStep(job.id, 'email')
+  // the leads dashboard (/admin/leads): /api/scan only writes it when the scan comes with an email,
+  // and here the email came later. Once per job (markEmailed), low-coverage scans included.
+  const lead = leadScanFromJob(job)
+  if (lead) await saveLeadScan(lead as Parameters<typeof saveLeadScan>[0])
+  // same rule as the classic scan (finish.ts): no results email on a score built on a few checks
+  if (lowCoverage((job.snapshot.results || []) as { status?: string }[])) { await alertLowCoverage(job, job.snapshot); return }
   const eligible = await reportEligibility(job.snapshot.scanUrl || job.url).catch(() => ({ ok: true }))
   const mail = resultsEmailFor(job, job.snapshot, { reportOk: eligible.ok })
   await sendEmail({ to: job.email, ...mail }).catch((e) => console.error('[bg-scan] results email failed', job.id, e))

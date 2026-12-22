@@ -5,6 +5,7 @@
 // Nothing here can break a scan: every call fails silently.
 import { api } from "@/lib/base";
 import type { ScanSnapshot } from "./store";
+import type { BrowserAttempt } from "./browserTiming";
 
 const BEAT_MS = 10_000;
 
@@ -49,13 +50,30 @@ export async function snapshotFromStorage(): Promise<ScanSnapshot | null> {
   }
 }
 
-export type ScanJobHandle = { done: () => Promise<void>; stop: () => void };
+type BrowserStep = "resolve" | "capture";
+export type ScanJobHandle = {
+  done: () => Promise<void>;
+  stop: () => void;
+  fail: (reason: string, step?: BrowserStep) => Promise<void>;
+  step: (step: BrowserStep) => void;
+  /** timing kept on the job (answers.browserTiming), sent with done or fail: why a scan was slow */
+  attempt: (a: BrowserAttempt) => void;
+  mark: (key: "resolveMs" | "scanMs" | "combineMs", ms: number) => void;
+  serverTimings: (t: unknown) => void;
+};
 
 export function startScanJob(input: { scanId: string; email: string; url: string }): ScanJobHandle {
   let id: string | null = null;
   let timer = 0;
   let stopped = false;
+  const t0 = Date.now();
+  const attempts: BrowserAttempt[] = [];
+  const marks: Record<string, number> = {};
+  let server: unknown;
+  const timing = () => ({ source: "browser", totalMs: Date.now() - t0, ...marks, attempts, ...(server ? { server } : {}) });
   const ls = (k: string) => { try { return localStorage.getItem(k) || ""; } catch { return ""; } };
+  // the previous scan's job must not stay behind if this one isn't created ("This looks wrong" uses it)
+  try { localStorage.removeItem("scanJobId"); } catch { /* ignore */ }
 
   const beat = () => { if (id && !stopped) fetch(api(`/scan/job/${id}/beat`), { method: "POST", keepalive: true }).catch(() => {}); };
   const leave = () => { if (id && !stopped) try { navigator.sendBeacon(api(`/scan/job/${id}/leave`), "1"); } catch { /* ignore */ } };
@@ -96,8 +114,32 @@ export function startScanJob(input: { scanId: string; email: string; url: string
     stop();
     const snap = await snapshotFromStorage();
     if (!snap) return;
-    await fetch(api(`/scan/job/${jobId}/done`), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(snap), keepalive: snap.previewDesktop ? false : true }).catch(() => {});
+    await fetch(api(`/scan/job/${jobId}/done`), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...snap, timing: timing() }), keepalive: snap.previewDesktop ? false : true }).catch(() => {});
   };
 
-  return { done, stop };
+  // the scan errored and the page shows "Try again": fail the job now (clear reason + alert), instead of
+  // leaving it "running" — the heartbeat would keep it alive and the sweeper would only find it minutes later
+  const fail = async (reason: string, step: BrowserStep = "capture") => {
+    await ready;
+    if (!id) return stop();
+    const jobId = id;
+    stop();
+    await fetch(api(`/scan/job/${jobId}/fail`), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason, step, timing: timing() }), keepalive: true }).catch(() => {});
+  };
+
+  // where the scan got to (stored on the job, shown if it gets stuck): sent once per change, with a heartbeat
+  let lastStep = "";
+  const step = (s: BrowserStep) => {
+    if (s === lastStep) return;
+    lastStep = s;
+    void ready.then(() => {
+      if (id && !stopped) fetch(api(`/scan/job/${id}/beat`), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ step: s }), keepalive: true }).catch(() => {});
+    });
+  };
+
+  const attempt = (a: BrowserAttempt) => { if (attempts.length < 10) attempts.push({ ...a, ms: Math.round(a.ms), ...(a.error ? { error: a.error.slice(0, 200) } : {}) }); };
+  const mark = (key: "resolveMs" | "scanMs" | "combineMs", ms: number) => { marks[key] = Math.round(ms); };
+  const serverTimings = (t: unknown) => { if (t && typeof t === "object") server = t; };
+
+  return { done, stop, fail, step, attempt, mark, serverTimings };
 }

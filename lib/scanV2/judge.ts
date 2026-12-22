@@ -4,6 +4,7 @@
 import { OpenRouter } from '@openrouter/sdk'
 import type { Evidence } from './capture'
 import type { ScanRule } from '@/lib/conversionCheckpoints/getCheckpointRules'
+import { exampleBlocks, withExamples, type JudgeExample } from './examples'
 import { detectPageTypeFromUrl, type UrlPageType } from '@/lib/conversionCheckpoints/pageType'
 
 // A checkpoint with CXO studio's definitions, straight from Airtable (getCheckpointRules.ts).
@@ -32,6 +33,10 @@ export const V2_MODEL = () => process.env.SCAN_V2_MODEL || 'google/gemini-3.7-fl
 /** Used when the main model is gone from OpenRouter (404), so a retired model never empties a scan again. */
 export const FALLBACK_MODEL = () => process.env.SCAN_FALLBACK_MODEL || 'google/gemini-2.5-pro'
 const modelGone = (e: unknown) => /\b404\b|no longer available|not a valid model|no endpoints found/i.test(String((e as Error)?.message || e))
+/** OpenRouter refuses the call for money (402: out of credits or over the key's limit): a retry gets the same answer. */
+const noCredits = (e: unknown) => /\b402\b|exceeds your available credits|insufficient credits|weight_exceeds_budget/i.test(String((e as Error)?.message || e))
+/** One line for the logs: why the model call failed (status and message, no keys). */
+const failReason = (e: unknown) => String((e as Error)?.message || e).replace(/\s+/g, ' ').slice(0, 300)
 const GROUP_SIZE = 8
 const MISSING = '__missing__'
 
@@ -276,13 +281,15 @@ export function estimateCost(model: string, inTok: number, outTok: number): numb
   return p ? (inTok * p[0] + outTok * p[1]) / 1e6 : 0
 }
 
-async function judgeGroup(client: OpenRouter, ev: Evidence, group: Rule[], shared: { text: string; imgs: ReturnType<typeof images> }, usage?: Usage, model = V2_MODEL()): Promise<{ niche?: string; verdicts: Verdict[] }> {
+async function judgeGroup(client: OpenRouter, ev: Evidence, group: Rule[], shared: { text: string; imgs: ReturnType<typeof images> }, usage?: Usage, model = V2_MODEL(), examples?: Record<string, JudgeExample[]>): Promise<{ niche?: string; verdicts: Verdict[] }> {
   const list = group.map(describe).join('\n')
-  const content = [
+  // Louis's past corrections for these checkpoints, after the list (lib/scanV2/examples.ts); without any,
+  // the request is exactly what it was
+  const content = withExamples<{ type: 'text'; text: string } | { type: 'image_url'; imageUrl: { url: string } }>([
     { type: 'text' as const, text: shared.text },
     ...shared.imgs,
     { type: 'text' as const, text: `CHECKPOINTS TO JUDGE (${group.length}):\n${list}\n\nReply with the JSON object only.` },
-  ]
+  ], exampleBlocks(group, examples))
   let lastErr: unknown
   let current = model
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -311,7 +318,13 @@ async function judgeGroup(client: OpenRouter, ev: Evidence, group: Rule[], share
         usage.outputTokens += outTok
         usage.costUsd += Number(u.cost ?? 0) || estimateCost(current, inTok, outTok)
       }
-      const parsed = parse(res?.choices?.[0]?.message?.content)
+      let parsed: ReturnType<typeof parse>
+      try {
+        parsed = parse(res?.choices?.[0]?.message?.content)
+      } catch (e) {
+        // an empty or cut-off reply ("length": the answer ran past maxTokens) says why it could not be read
+        throw new Error(`unreadable reply from ${current} (finish_reason: ${res?.choices?.[0]?.finishReason ?? res?.choices?.[0]?.finish_reason ?? 'none'}): ${(e as Error).message}`)
+      }
       const byId = new Map(parsed.results.map((v) => [v.id, v]))
       const verdicts = group.map((r) => {
         const v = byId.get(r.id)
@@ -323,13 +336,18 @@ async function judgeGroup(client: OpenRouter, ev: Evidence, group: Rule[], share
       return { niche: parsed.niche, verdicts }
     } catch (e) {
       lastErr = e
+      if (noCredits(e)) {
+        console.error(`[scanV2] OPENROUTER CREDITS: ${current} refused (402), add credits at openrouter.ai. ${failReason(e)}`)
+        break
+      }
       if (modelGone(e) && current !== FALLBACK_MODEL()) {
         console.error(`[scanV2] MODEL GONE: ${current} is not served by OpenRouter, using ${FALLBACK_MODEL()}. Update SCAN_V2_MODEL.`)
         current = FALLBACK_MODEL()
       }
     }
   }
-  console.warn('[scanV2] group failed', lastErr)
+  // every checkpoint of the group falls back to "couldn't check": say which ones and why
+  console.warn(`[scanV2] couldn't check ${group.length} checkpoints (model call failed, ${current}): ${group.map((r) => r.id).join(', ')}. Reason: ${failReason(lastErr)}`)
   judgeErrors.push(String((lastErr as Error)?.message || lastErr).slice(0, 300))
   if (judgeErrors.length > 20) judgeErrors.shift()
   return { verdicts: group.map((r) => ({ id: r.id, answer: 'unknown', evidence: 'We could not check this one.' })) }
@@ -348,7 +366,7 @@ function majorityNiche(answers: (string | undefined)[]): Niche {
   return best
 }
 
-export async function judge(ev: Evidence, rules: Rule[], apiKey: string, opts: { model?: string; verify?: boolean } = {}): Promise<{ niche: Niche; verdicts: Verdict[]; usage: Usage }> {
+export async function judge(ev: Evidence, rules: Rule[], apiKey: string, opts: { model?: string; verify?: boolean; examples?: Record<string, JudgeExample[]> } = {}): Promise<{ niche: Niche; verdicts: Verdict[]; usage: Usage }> {
   const model = opts.model || V2_MODEL()
   const client = new OpenRouter({ apiKey })
   const usage: Usage = { calls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 }
@@ -366,7 +384,7 @@ export async function judge(ev: Evidence, rules: Rule[], apiKey: string, opts: {
     const shared = { text: evidenceText(ev, sc), imgs: images(ev, sc, dev) }
     for (let i = 0; i < list.length; i += GROUP_SIZE) jobs.push({ group: list.slice(i, i + GROUP_SIZE), shared })
   }
-  const out = await Promise.all(jobs.map((j) => judgeGroup(client, ev, j.group, j.shared, usage, model)))
+  const out = await Promise.all(jobs.map((j) => judgeGroup(client, ev, j.group, j.shared, usage, model, opts.examples)))
   const verdicts = out.flatMap((o) => o.verdicts)
   // checkpoints the model skipped get one more try, together
   // checkpoints the model skipped get one more try, each with ITS OWN part of the page: a skipped checkout
@@ -381,13 +399,15 @@ export async function judge(ev: Evidence, rules: Rule[], apiKey: string, opts: {
     const retried = await Promise.all(
       Array.from(again).map(([k, list]) => {
         const [sc, dev] = k.split('|') as [Scope, DeviceKey]
-        return judgeGroup(client, ev, list, { text: evidenceText(ev, sc), imgs: images(ev, sc, dev) }, usage, model)
+        return judgeGroup(client, ev, list, { text: evidenceText(ev, sc), imgs: images(ev, sc, dev) }, usage, model, opts.examples)
       }),
     )
     const retry = new Map(retried.flatMap((o) => o.verdicts).map((v) => [v.id, v]))
     for (const v of verdicts) if (v.evidence === MISSING) Object.assign(v, retry.get(v.id))
   }
-  for (const v of verdicts) if (v.evidence === MISSING) v.evidence = 'We could not check this one.'
+  const stillMissing = verdicts.filter((v) => v.evidence === MISSING)
+  if (stillMissing.length) console.warn(`[scanV2] couldn't check ${stillMissing.length} checkpoints (the model left them out of its reply twice): ${stillMissing.map((v) => v.id).join(', ')}`)
+  for (const v of stillMissing) v.evidence = 'We could not check this one.'
   // double check: rule-heavy checkpoints where the first pass often ignores a written rule get a second,
   // independent look, one checkpoint per call (all the model's attention on that one rule) with a stronger
   // model. When the two disagree, the focused answer wins.

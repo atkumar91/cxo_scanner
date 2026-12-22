@@ -79,10 +79,13 @@ export const MEASURED: Record<string, Measure> = {
 
   // Does the tab title change when the shopper switches tabs?
   rec4FB41t10SPslqM: (_ev, f) => {
+    // a measured "no change" is not proof: our tab switch is simulated, and some apps only react to a
+    // real one or to a second visit. So no change is "couldn't check" (ticket 3: never "fail" on a
+    // measurement that saw nothing), until a person confirms the store has no tab-title message.
     const t = f.probes?.tabTitle
-    if (!t) return null
+    if (!t) return { answer: 'unknown', evidence: 'The tab title test did not run on this page, so we could not check it.' }
     if (t.changed) return { answer: 'pass', evidence: `When the shopper switches tabs, the title changes from "${t.before}" to "${t.after}".` }
-    return { answer: 'fail', evidence: 'When the shopper switches to another tab, the tab title stays the same.' }
+    return { answer: 'unknown', evidence: `The tab title stayed "${t.before}" when we switched tabs, but our switch is simulated, so we could not confirm the store never changes it.` }
   },
 
   // Exit-intent capture on desktop
@@ -251,6 +254,398 @@ export const MEASURED: Record<string, Measure> = {
     const types: string[] = (f.structuredData || []).flat().map(String)
     if (types.some((t) => /^Product(Group)?$/i.test(t))) return { answer: 'pass', evidence: 'The page has Product structured data for Google.' }
     if (Array.isArray(f.structuredData)) return { answer: 'fail', evidence: 'The page has no Product structured data, so Google cannot show price, stock or rating in search results.' }
+    return null
+  },
+
+  // Does each product page have its own clear title and description for Google results? (the <title> and the
+  // meta description, compared with the product's name, the homepage and one other product of the store)
+  rec9A2ytNFmDVzM40: (_ev, f) => {
+    const s = f.seoTags as { title: string; description: string | null; productName: string; home: { title: string; description: string | null } | null; other: { title: string; description: string | null } | null } | undefined
+    if (!s) return null
+    const norm = (t: string | null | undefined) => (t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim()
+    const title = norm(s.title)
+    const desc = norm(s.description)
+    const words = (t: string) => t.split(' ').filter((w) => w.length > 2)
+    // the title names the product: most of the product name's words are in it
+    const nameWords = words(norm(s.productName))
+    const named = nameWords.length > 0 && nameWords.filter((w) => title.includes(w)).length / nameWords.length >= 0.6
+    const sameAsHome = (a: string, b: string | null | undefined) => !!a && a === norm(b)
+    const quote = (t: string | null) => `"${(t || '').slice(0, 90)}${(t || '').length > 90 ? '…' : ''}"`
+    if (s.description === null || !desc)
+      return { answer: 'fail', evidence: `The product page has no meta description, so Google picks random text from the page for the line under the title. Page title: ${quote(s.title)}.` }
+    if (title && sameAsHome(title, s.home?.title))
+      return { answer: 'fail', evidence: `The product page uses the same title as the homepage (${quote(s.title)}), so Google does not show the product's name.` }
+    if (sameAsHome(desc, s.home?.description))
+      return { answer: 'fail', evidence: `The product page uses the homepage's meta description (${quote(s.description)}) instead of one about this product.` }
+    if (sameAsHome(desc, s.other?.description))
+      return { answer: 'fail', evidence: `The meta description (${quote(s.description)}) is the same on other products of the store, so it says nothing about this one.` }
+    if (named && desc.length >= 50)
+      return { answer: 'pass', evidence: `The product page has its own title (${quote(s.title)}) and a meta description about the product (${quote(s.description)}).` }
+    return null
+  },
+
+  // When a product link is shared, does the preview show the product image, name and price? (Open Graph tags)
+  // Airtable: product share image + a title naming it → pass; no share image, or the logo / homepage image → fail.
+  reccq6hbLRpKmxRqN: (_ev, f) => {
+    const s = f.seoTags as { productName: string; og?: { image: string | null; title: string | null }; home?: { ogImage?: string | null } | null; other?: { ogImage?: string | null } | null } | undefined
+    if (!s?.og) return null
+    const norm = (t: string | null | undefined) => (t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim()
+    const file = (u: string | null | undefined) => (u || '').split('?')[0].replace(/^https?:/, '').replace(/_\d+x\d*(?=\.)|_\d*x\d+(?=\.)/, '')
+    if (!s.og.image) return { answer: 'fail', evidence: 'The product page sets no share image (og:image), so a shared link shows no picture of the product, or a random one.' }
+    const img = file(s.og.image)
+    if (/logo/i.test(img.split('/').pop() || '')) return { answer: 'fail', evidence: 'The share image (og:image) is the store logo, not a picture of the product.' }
+    if (s.home?.ogImage && img === file(s.home.ogImage)) return { answer: 'fail', evidence: 'The product page shares the same image as the homepage, so a shared link does not show this product.' }
+    if (s.other?.ogImage && img === file(s.other.ogImage)) return { answer: 'fail', evidence: 'Every product shares the same image (og:image), so a shared link does not show this product.' }
+    const words = norm(s.productName).split(' ').filter((w) => w.length > 2)
+    const title = norm(s.og.title)
+    const named = words.length > 0 && words.filter((w) => title.includes(w)).length / words.length >= 0.6
+    if (named) return { answer: 'pass', evidence: `A shared link shows the product's own picture and its name ("${(s.og.title || '').slice(0, 70)}").` }
+    if (!s.og.title) return null
+    return null
+  },
+
+  // Do icon-only buttons (search, cart, menu, close) have a label for screen readers? (header and open
+  // dialogs, desktop and phone). Airtable: all named → pass; search, cart, menu or close unnamed → fail.
+  reco4YnNSMmq5oBep: (ev, f) => {
+    type Icon = { kind: string; named: boolean; name: string; where: string }
+    const d: Icon[] | undefined = f.pageChecks?.icons
+    const m: Icon[] | undefined = (ev.mobileFacts as F)?.pageChecks?.icons
+    if (!d && !m) return null
+    const all = [...(d || []), ...(m || [])]
+    if (!all.length) return null
+    const MAIN = ['search', 'cart', 'menu', 'close']
+    const missing = Array.from(new Set(all.filter((i) => !i.named && MAIN.includes(i.kind)).map((i) => i.kind)))
+    if (missing.length) return { answer: 'fail', evidence: `The ${missing.join(', ')} icon${missing.length > 1 ? 's have' : ' has'} no label for screen readers, so a blind shopper hears only "button" or "link".` }
+    // the checkpoint is about the search, cart, menu and close icons: an unlabelled logo link does not block a pass
+    if (all.some((i) => MAIN.includes(i.kind)) && all.filter((i) => MAIN.includes(i.kind) || i.kind === 'account').every((i) => i.named)) {
+      const named = Array.from(new Set(all.filter((i) => MAIN.includes(i.kind)).map((i) => `${i.kind} ("${i.name}")`))).slice(0, 4)
+      return { answer: 'pass', evidence: `The header's icon buttons have labels for screen readers${named.length ? `: ${named.join(', ')}` : ''}.` }
+    }
+    return null
+  },
+
+  // Do videos stay silent until the shopper turns sound on? Airtable: no video → not relevant; a video
+  // playing with sound on load → fail; autoplaying videos muted → pass.
+  recU8E5qJOz0455dt: (ev, f) => {
+    const d = f.pageChecks?.videos as { total: number; playingWithSound: number; playingMuted: number } | undefined
+    const m = (ev.mobileFacts as F)?.pageChecks?.videos as typeof d
+    if (!d && !m) return null
+    const loud = (d?.playingWithSound || 0) + (m?.playingWithSound || 0)
+    const total = Math.max(d?.total || 0, m?.total || 0)
+    if (loud) return { answer: 'fail', evidence: 'A video starts playing with sound as soon as the page opens.' }
+    if (!total) return { answer: 'na', evidence: 'The page has no video.' }
+    const muted = (d?.playingMuted || 0) + (m?.playingMuted || 0)
+    return { answer: 'pass', evidence: muted ? 'The videos that play on their own are muted: sound starts only when the shopper turns it on.' : 'No video plays on its own when the page opens.' }
+  },
+
+  // Is there a "Track my order" link in the header, footer or help menu that works without an account?
+  // AI + measured: a clear link decides here; anything else goes to the model with the fact.
+  recwUrPT3ImIW25Bj: (_ev, f) => {
+    const t = f.pageChecks?.trackOrder as { lang: string; links: { text: string; where: string; account: boolean }[] } | undefined
+    if (!t) return null
+    const open = t.links.filter((l) => !l.account)
+    if (open.length) return { answer: 'pass', evidence: `The ${open[0].where} has an order tracking link ("${open[0].text || 'Track order'}") that works without logging in.` }
+    return null
+  },
+
+  // Can customers log in with a one-time email code instead of a password? (the store's login address)
+  recnN4ORFMdnLu75U: (_ev, f) => {
+    const l = f.login as { kind: string; detail: string } | null | undefined
+    if (!l) return null
+    if (l.kind === 'code') return { answer: 'pass', evidence: 'Customers log in with their email and a one-time code (Shopify customer accounts), no password to remember.' }
+    if (l.kind === 'password+shop') return { answer: 'pass', evidence: 'The login asks for a password, but also offers "Sign in with Shop", which sends a one-time code.' }
+    if (l.kind === 'password') return { answer: 'fail', evidence: 'The login only works with a password: shoppers who forgot it have to reset it before they can see their orders.' }
+    if (l.kind === 'none') return { answer: 'na', evidence: 'The store has no customer accounts.' }
+    return null
+  },
+
+  // Can the shopper zoom into product images to see fine details? (desktop: hover, click, zoom button)
+  reckvvOz1p1ZbqVVZ: (_ev, f) => {
+    const z = f.zoom as { zoom: string; shownPx?: number; filePx?: number; detail: string } | null | undefined
+    if (!z) return { answer: 'unknown', evidence: 'The image zoom test did not run on this page, so we could not check it.' }
+    if (z.zoom === 'hover' || z.zoom === 'lightbox') {
+      // blurry: the image file is much smaller than the zoomed view shows it
+      if (z.filePx && z.shownPx && z.filePx < z.shownPx * 0.75) return { answer: 'fail', evidence: `The zoomed image is blurry: the file is ${z.filePx}px wide but shown ${z.shownPx}px wide.` }
+      return { answer: 'pass', evidence: z.zoom === 'hover' ? 'The product image zooms in when the mouse moves over it.' : /double/.test(z.detail || '') ? 'Double-clicking the product image zooms in to see the details.' : 'Clicking the product image opens a larger view to see the details.' }
+    }
+    // nothing detected is not proof there is no zoom (a custom gallery, a zoom behind another control):
+    // ticket 3 says a measurement that saw nothing is "couldn't check", never "fail"
+    if (z.zoom === 'none') return { answer: 'unknown', evidence: `We found no zoom on the main product image (${z.detail}), but some galleries zoom in ways we cannot trigger, so we could not confirm it.` }
+    return { answer: 'unknown', evidence: z.detail === 'took too long' ? 'The image zoom test took too long on this page, so we could not check it.' : `The image zoom test was unclear on this page (${z.detail}), so we could not check it.` }
+  },
+
+  // Keyboard: can you see where you are (visible focus)? 15 Tab presses from the top, desktop.
+  // Airtable: a visible change on each link and button → pass; focus invisible on the main ones → fail.
+  recvYVNn9bWckSevA: (_ev, f) => {
+    const c = f.focus as { checked: number; changed: number; unchanged: string[] } | null | undefined
+    if (!c || c.checked < 5) return null
+    const share = c.changed / c.checked
+    if (share >= 0.8) return { answer: 'pass', evidence: `Pressing Tab shows where you are: ${c.changed} of the ${c.checked} links and buttons we reached get a visible outline or style change.` }
+    if (share <= 0.3) return { answer: 'fail', evidence: `Pressing Tab moves through the page without showing where you are: ${c.checked - c.changed} of the ${c.checked} links and buttons we reached look the same when focused${c.unchanged.length ? ` (for example ${c.unchanged.slice(0, 3).map((n) => `"${n}"`).join(', ')})` : ''}.` }
+    return null
+  },
+
+  // Does the 404 page help the shopper continue? (a made-up product link, read in the background)
+  // Airtable: header kept + at least two of search box, category links, products → pass; only an error
+  // message or a single "back to home" button, or every missing link sent to the homepage → fail.
+  rec9lknItJPbEZ4Hf: (_ev, f) => {
+    const n = f.deadEnds?.notFound as import('./capture').DeadEndPage | null | undefined
+    if (!n || n.wall) return null
+    if (n.toHome) return { answer: 'fail', evidence: 'A link to a page that does not exist sends the shopper to the homepage without saying so, instead of a page that explains it and helps them on.' }
+    if (n.status !== 404 || !n.main) return null
+    const ways = [n.search && 'a search box', n.collections >= 2 && 'category links', n.products >= 2 && 'products'].filter(Boolean) as string[]
+    if (n.header && ways.length >= 2) return { answer: 'pass', evidence: `The "page not found" page keeps the header and offers ${ways.join(' and ')}, so the shopper can carry on.` }
+    if (!n.search && n.products === 0 && n.collections <= 1 && n.links <= 1) return { answer: 'fail', evidence: `The "page not found" page only shows an error message${n.links === 1 ? ' and one button' : ''}: no search box, categories or products to continue with.` }
+    return null
+  },
+
+  // Does a search with no results offer a way forward? (a nonsense word searched in the background)
+  // Airtable: two ways forward (spelling suggestion, products, categories, contact) → pass; only "nothing
+  // found" → fail; fewer than 20 products or no search → not relevant.
+  recEwhpkC7Fpe6drp: (_ev, f) => {
+    const small = smallCatalog(f, 20)
+    if (small) return small
+    const r = f.deadEnds?.noResults as import('./capture').DeadEndPage | null | undefined
+    // only a page that says it found nothing (a fuzzy search may still list products)
+    if (!r || r.wall || r.status !== 200 || !r.main || !r.noResultsText) return null
+    const ways = [r.suggestion && 'a spelling suggestion', r.products >= 2 && 'products', r.collections >= 2 && 'category links', r.contact > 0 && 'a way to contact the store'].filter(Boolean) as string[]
+    if (ways.length >= 2) return { answer: 'pass', evidence: `A search that finds nothing still offers ${ways.join(' and ')}.` }
+    // a search app may fill the page in after it loads: the screenshot decides
+    if (r.app) return null
+    if (!ways.length) return { answer: 'fail', evidence: 'A search that finds nothing only says so: no suggestion, products, categories or contact to carry on with.' }
+    return null
+  },
+
+  // Do dead-end pages offer a next step? The broad checkpoint: the 404 page and the no-results search
+  // above decide it. Either a bare dead end → fail; both helpful → pass; otherwise the model.
+  rec2NXZ5QTVyDYSua: (ev, f) => {
+    const nf = MEASURED.rec9lknItJPbEZ4Hf(ev, f)
+    const nr = f.deadEnds?.noResults ? MEASURED.recEwhpkC7Fpe6drp(ev, { ...f, catalogSize: undefined }) : null
+    const bad = [nf, nr].find((v) => v?.answer === 'fail')
+    if (bad) return bad
+    if (nf?.answer === 'pass' && nr?.answer === 'pass') return { answer: 'pass', evidence: `${nf.evidence} ${nr.evidence}` }
+    // one of the two judged helpful and the other not judgeable (a search app, a fuzzy search that still
+    // lists products, a small catalogue): the one we could judge decides
+    const decided = nf?.answer === 'pass' ? nf : nr?.answer === 'pass' ? nr : null
+    const other = decided === nf ? nr : nf
+    if (decided && (!other || other.answer === 'na' || other.answer === 'unknown'))
+      return { answer: 'pass', evidence: `${decided.evidence} (${decided === nf ? 'The search with no results' : 'The "page not found" page'} could not be judged.)` }
+    // say why, instead of a bare "could not measure"
+    const n = f.deadEnds?.notFound as import('./capture').DeadEndPage | null | undefined
+    const why404 = !n ? 'the "page not found" page was not checked' : n.wall ? 'the "page not found" page was blocked' : n.status !== 404 || !n.main ? 'the "page not found" page shows no readable content' : `the "page not found" page offers only part of a way forward (${[n.search && 'a search box', n.collections >= 2 && 'category links', n.products >= 2 && 'products'].filter(Boolean).join(', ') || `${n.links} link${n.links === 1 ? '' : 's'}`}${n.header ? '' : ', no header'})`
+    const r = f.deadEnds?.noResults as import('./capture').DeadEndPage | null | undefined
+    const whyNr = !r ? 'the search with no results was not checked' : r.wall ? 'the search with no results was blocked' : !r.noResultsText ? 'the search for a nonsense word did not say "no results" (it may still list products)' : r.app ? 'a search app fills the no-results page after it loads' : 'the no-results page offers only part of a way forward'
+    return { answer: 'unknown', evidence: `Not a bare dead end, but we could not judge it: ${why404}, and ${whyNr}.` }
+  },
+
+  // Is the text readable (contrast 4.5:1, 3:1 for large text)? Body text, prices and the add-to-cart
+  // button, each against the colour behind it (text over pictures is skipped). Airtable: all reach the
+  // ratio → pass; body text, prices or the main button below → fail.
+  recLak6GbIWdNz9I6: (_ev, f) => {
+    const c = f.contrast as import('./capture').ContrastCheck | null | undefined
+    if (!c) return { answer: 'unknown', evidence: 'The text colours could not be read on this page, so we could not check the contrast.' }
+    const say = (g: import('./capture').ContrastGroup, what: string) => g.worst ? `${what} ("${g.worst.text}") is ${g.worst.ratio}:1 against its background, under the ${g.worst.need}:1 needed` : ''
+    if (c.button.low) return { answer: 'fail', evidence: `${say(c.button, 'The add-to-cart button text')}.` }
+    if (c.price.checked && c.price.low / c.price.checked >= 0.5) return { answer: 'fail', evidence: `${say(c.price, 'The price')}.` }
+    // one line between pass and fail (20 % of body text too light), so a page we could read always gets an answer
+    if (c.body.checked >= 6 && c.body.low / c.body.checked >= 0.2) return { answer: 'fail', evidence: `${c.body.low} of the ${c.body.checked} blocks of body text we checked are too light to read easily${c.body.worst ? `, for example "${c.body.worst.text}" at ${c.body.worst.ratio}:1 (${c.body.worst.need}:1 needed)` : ''}.` }
+    // homepages and collection pages have no add-to-cart button and often no price: body text alone decides there
+    if (c.body.checked >= 3 && c.body.low / c.body.checked < 0.2) {
+      const parts = [`${c.body.checked - c.body.low} of ${c.body.checked} text blocks`, c.price.checked ? `${c.price.checked - c.price.low} of ${c.price.checked} price${c.price.checked === 1 ? '' : 's'}` : '', c.button.checked ? 'the add-to-cart button' : ''].filter(Boolean)
+      return { answer: 'pass', evidence: `Text is readable: ${parts.join(', ')} reach the contrast needed (4.5:1, 3:1 for large text).${c.body.low || c.price.low ? ` A few light exceptions${c.body.worst ? `, such as "${c.body.worst.text}" at ${c.body.worst.ratio}:1` : ''}.` : ''}` }
+    }
+    return { answer: 'unknown', evidence: c.body.checked ? `Only ${c.body.checked} block${c.body.checked === 1 ? '' : 's'} of plain text on a plain background could be read on this page (text over pictures is skipped), too little to judge.` : 'No text on a plain background could be read on this page (text over pictures is skipped), so we could not check the contrast.' }
+  },
+
+  // Are recent reviews shown (newest within 3 months)? The dates the review widget prints.
+  // Airtable: one review in the last 3 months → pass; newest older than 6 months → fail.
+  rec8XAYwontruAjn9: (_ev, f) => {
+    const r = f.reviewDates as import('./capture').ReviewDates | null | undefined
+    if (!r || !r.dates || r.newestDaysMin === null || r.newestDaysMax === null) return null
+    const ago = (d: number) => (d < 1 ? 'today' : d < 45 ? `${d} day${d === 1 ? '' : 's'} ago` : `about ${Math.round(d / 30.4)} months ago`)
+    if (r.newestDaysMax <= 92) return { answer: 'pass', evidence: `The newest review shown is from ${ago(r.newestDaysMax)}${r.app ? ` (${r.app})` : ''}: shoppers see the product is still bought and reviewed.` }
+    if (r.newestDaysMin > 183) return { answer: 'fail', evidence: `The newest review shown is from ${ago(r.newestDaysMin)}${r.app ? ` (${r.app})` : ''}: old reviews make shoppers wonder if the product still sells.` }
+    return null
+  },
+
+  // Does a filter update the products without a full page reload? (collection page, desktop, one filter clicked)
+  // Airtable: updates without a reload, active filters as removable chips → pass; reloads and closes the
+  // panel, or no way to see and remove active filters → fail; no filters → not relevant.
+  recXEoY42x4W6qMHr: (_ev, f) => {
+    const x = f.collectionNav?.filter as import('./capture').CollectionNav['filter'] | undefined
+    if (!x) return null
+    if (!x.found) return x.anyFilterUi ? null : { answer: 'na', evidence: 'The collection page has no filters.' }
+    if (x.stayed && (x.gridChanged || x.urlChanged) && x.chips) return { answer: 'pass', evidence: `Clicking the "${x.label}" filter updated the products without reloading the page, and the active filter shows as a chip to remove.` }
+    // a reload counts only when the filter shows in the new address: proof our click applied it
+    if (!x.stayed && !x.panelOpen && x.filterInUrl) return { answer: 'fail', evidence: `Clicking the "${x.label}" filter reloaded the whole page and closed the filter panel: to add a second filter the shopper starts over.` }
+    return null
+  },
+
+  // After opening a product and pressing back, is the shopper where they were in the list? (desktop)
+  // Airtable: same products at the same place → pass; back to the top or loaded products dropped → fail;
+  // fewer than 8 products → not relevant.
+  recyPpqNFeKRCelUJ: (_ev, f) => {
+    const b = f.collectionNav?.back as import('./capture').CollectionNav['back'] | undefined
+    if (!b) return null
+    if (b.products < 8 && b.detail === 'fewer than 8 products') return { answer: 'na', evidence: `The collection shows ${b.products} products, so it fits on about one screen.` }
+    if (/quick view|no product card|back led/.test(b.detail)) return null
+    if (b.samePlace && b.productsAfter >= b.products * 0.9) return { answer: 'pass', evidence: 'After opening a product further down the list and pressing back, the shopper lands on the same spot, with the same products.' }
+    if (b.beforeY > 600 && b.afterY < 150) return { answer: 'fail', evidence: 'After opening a product further down the list and pressing back, the page jumps back to the top: the shopper has to scroll down again to find their place.' }
+    if (b.productsAfter < b.products * 0.7) return { answer: 'fail', evidence: `After pressing back, the list shows ${b.productsAfter} products instead of the ${b.products} loaded before: the shopper loses their place.` }
+    return null
+  },
+
+  // On desktop, does a product card show a second image on hover? (collection pages: the first cards hovered)
+  recZUvxgGB6npoWxc: (_ev, f) => {
+    const c = f.cardHover as { cards: { handle: string; images: number | null; changed: boolean }[] } | null | undefined
+    if (!c?.cards?.length) return null
+    const changed = c.cards.filter((x) => x.changed).length
+    const multi = c.cards.filter((x) => (x.images ?? 0) >= 2)
+    if (changed >= Math.max(1, Math.ceil(c.cards.length / 2))) return { answer: 'pass', evidence: `Hovering a product card shows another image of the product (${changed} of the ${c.cards.length} cards we hovered).` }
+    if (c.cards.every((x) => x.images === 1)) return { answer: 'na', evidence: 'The products we hovered have a single image each.' }
+    if (changed === 0 && multi.length >= 2) return { answer: 'fail', evidence: `Hovering a product card changes nothing, although these products have more images (${multi.length} of the ${c.cards.length} cards we hovered).` }
+    return null
+  },
+
+  // Desktop cart: does the checkout button react on hover and show a pointer? (measured in the open cart)
+  recGtf0uyLiIAUc8S: (_ev, f) => {
+    const h = f.checkoutHover as import('./capture').CheckoutHover | null | undefined
+    if (!h) return null
+    const where = h.where === 'drawer' ? 'cart drawer' : 'cart page'
+    const pointer = h.cursor === 'pointer'
+    if (h.changes.length && pointer) return { answer: 'pass', evidence: `Hovering the "${h.label}" button in the ${where} visibly changes it and shows a pointer cursor.` }
+    if (!h.changes.length) return { answer: 'fail', evidence: `Hovering the "${h.label}" button in the ${where} changes nothing: same colour, border and shadow${pointer ? '' : ', and the cursor stays an arrow'}.` }
+    return { answer: 'fail', evidence: `The "${h.label}" button in the ${where} changes on hover, but the cursor stays an arrow instead of a pointer.` }
+  },
+
+  // Phone cart: does the checkout button stay on screen while the cart scrolls? (one item in the cart)
+  recpH3iBChfoPDvl4: (ev) => {
+    const c = (ev.mobileFacts as F)?.cartCheckout as import('./capture').MobileCartCheckout | null | undefined
+    if (!c) return null
+    const where = c.where === 'drawer' ? 'cart drawer' : 'cart page'
+    if (c.visibleAtStart && c.stays) return { answer: 'pass', evidence: `On a phone, the "${c.label}" button stays on screen while the ${where} scrolls.` }
+    if (c.fits) return { answer: 'pass', evidence: `On a phone, the whole ${where} fits on one screen with the "${c.label}" button in view.` }
+    if (!c.visibleAtStart && !c.stays) return { answer: 'fail', evidence: `On a phone, the "${c.label}" button is ${c.belowPx}px below the first screen of the ${where} and does not stay in view: shoppers scroll past the items to find it.` }
+    return null
+  },
+
+  // Search: does a category word from the store's own menu find that category's products?
+  // Does search suggest products and categories as the shopper types? (typed 3 letters in the header search)
+  // Airtable: suggestions with product images and prices, plus matching categories → pass; nothing until
+  // Enter, or text-only suggestions → fail; no search or under ~20 products → not relevant. A fail needs
+  // proof that our typing reached the box; products without categories waits for Louis (couldn't check).
+  recPKeMkL99ewxiFu: (_ev, f) => {
+    const small = smallCatalog(f, 20)
+    if (small) return small
+    const s = f.suggest as import('./capture').SearchSuggest | null | undefined
+    if (!s) return { answer: 'unknown', evidence: 'The search suggestions test did not run on this page, so we could not check it.' }
+    if (s.wall) return { answer: 'unknown', evidence: 'The store blocked our visit, so we could not try its search box.' }
+    if (/^(took too long|failed)/.test(s.detail || '')) return { answer: 'unknown', evidence: `The search suggestions test ${s.detail.startsWith('took') ? 'took too long' : 'failed'} on this page, so we could not check it.` }
+    if (s.detail === 'no word to type') return { answer: 'unknown', evidence: 'We found no word to type (no menu category and no product list), so we could not check the suggestions.' }
+    if (!s.opened || !s.typed) return { answer: 'unknown', evidence: s.opened ? 'We opened the search but could not type in it, so we could not check the suggestions.' : 'We could not find a search box or search button to open on this page, so we could not check the suggestions.' }
+    const typed = `"${s.letters}"`
+    // typed on the store's /search page (no header search could be opened): say so; "no suggestions" there is no proof
+    const onPage = s.opened === 'page'
+    const where = onPage ? ' (on the store\'s search page: the header search could not be opened)' : ''
+    if (s.products > 0) {
+      if (s.withImage > 0 && s.withPrice > 0 && s.categories > 0)
+        return { answer: 'pass', evidence: `Typing ${typed} in the search box shows suggestions right away: ${s.products} product${s.products === 1 ? '' : 's'} with pictures and prices, plus ${s.categories} matching categor${s.categories === 1 ? 'y' : 'ies'}${where}.` }
+      if (s.withImage === 0 && s.withPrice === 0)
+        return { answer: 'fail', evidence: `Typing ${typed} in the search box only suggests product names, with no pictures or prices${where}.` }
+      // visual product suggestions are there; only part of the full pass is missing (categories, or prices on
+      // some): not a fail by the definition (no suggestions or text only), so a pass that names what is missing
+      const missing = [s.categories ? '' : 'no matching categories', s.withPrice ? '' : 'no prices', s.withImage ? '' : 'no pictures'].filter(Boolean)
+      return { answer: 'pass', evidence: `Typing ${typed} in the search box shows suggestions right away: ${s.products} product${s.products === 1 ? '' : 's'}${s.withImage ? ` (${s.withImage} with pictures` : ' ('}${s.withPrice ? `${s.withImage ? ', ' : ''}${s.withPrice} with prices` : ''})${s.categories ? `, plus ${s.categories} matching categor${s.categories === 1 ? 'y' : 'ies'}` : ''}.${missing.length ? ` Missing: ${missing.join(', ')}.` : ''}${onPage ? ` Checked${where.replace(' (', ' ').replace(')', '')}.` : ''}` }
+    }
+    if (s.textItems > 0) return { answer: 'fail', evidence: `Typing ${typed} in the search box only shows text suggestions, with no products, pictures or prices${where}.` }
+    // a new layer we could not read, or a suggestions component that stayed empty: not proof of a fail
+    if (s.panel || s.component) return { answer: 'unknown', evidence: `Typing ${typed} opened a suggestions area, but we could not read what it shows (a search app), so we could not check it.` }
+    if (onPage) return { answer: 'unknown', evidence: `Typing ${typed} on the store's search page shows no suggestions, but the header search could not be opened, so we could not check it.` }
+    return { answer: 'fail', evidence: `Typing ${typed} in the search box shows no suggestions: shoppers have to press Enter to see any products.` }
+  },
+
+  recgzCeCt88qIsOG2: (_ev, f) => {
+    const small = smallCatalog(f, 20)
+    if (small) return small
+    const s = f.search as import('./capture').SearchCheck | null | undefined
+    if (!s || s.wall || (s.status !== null && s.status >= 400)) return null
+    if (!s.results) {
+      // only a store's own search page that says it found nothing: a search app or a custom storefront
+      // may draw its results with a script we did not see (skims.com, 15 Dec)
+      if (s.app || !s.shopify || !s.noResultsText) return null
+      return { answer: 'fail', evidence: `A search for "${s.word}", a category in the store's own menu, returns no products.` }
+    }
+    if (s.inCategory === null || s.checkedFirst < 3) return null
+    const share = s.inCategory / s.checkedFirst
+    if (share >= 0.5) return { answer: 'pass', evidence: `A search for "${s.word}" (a category in the menu) finds the right products: ${s.inCategory} of the first ${s.checkedFirst} results are in that category.` }
+    if (share <= 0.2) return { answer: 'fail', evidence: `A search for "${s.word}" (a category in the menu) mostly returns other products: only ${s.inCategory} of the first ${s.checkedFirst} results are in that category.` }
+    return null
+  },
+
+  // Search results: products as cards (image, name, price), products before pages and articles
+  recabn64gTwNLfVr6: (_ev, f) => {
+    const small = smallCatalog(f, 20)
+    if (small) return small
+    const s = f.search as import('./capture').SearchCheck | null | undefined
+    if (!s || s.wall || !s.results || s.results < 3) return null
+    if (s.withImage / s.results <= 0.2) return { answer: 'fail', evidence: `Search results for "${s.word}" are a text list: ${s.withImage} of ${s.results} results show a picture.` }
+    if (s.pagesFirst) return { answer: 'fail', evidence: `Search results for "${s.word}" list pages or blog posts before the products.` }
+    if (s.withImage / s.results >= 0.8 && s.withPrice / s.results >= 0.8) return { answer: 'pass', evidence: `Search results for "${s.word}" show products as cards with a picture and a price (${s.withPrice} of ${s.results}${s.withRating ? `, ${s.withRating} with a rating` : ''}), products first.` }
+    return null
+  },
+
+  // Search results: at least one filter and a sort control, on desktop and on a phone
+  recUUD0aehm1xJOs6: (_ev, f) => {
+    const small = smallCatalog(f, 30)
+    if (small) return small
+    const s = f.search as import('./capture').SearchCheck | null | undefined
+    if (!s || s.wall || !s.results) return null
+    const count = Math.max(s.total ?? 0, s.results)
+    if (count < 12) return { answer: 'na', evidence: `A broad search ("${s.word}") returns ${count} results: few enough to look through without filters.` }
+    if (s.filters && s.sort && s.mobileFilters && s.mobileSort) return { answer: 'pass', evidence: `Search results for "${s.word}" can be filtered and sorted, on desktop and on a phone.` }
+    if (!s.filters && !s.sort) return s.app ? null : { answer: 'fail', evidence: `Search results for "${s.word}" (${count} products) have no filters and no sorting.` }
+    if (s.mobileFilters === false && s.mobileSort === false) return { answer: 'fail', evidence: `Search results for "${s.word}" can be filtered or sorted on desktop, but not on a phone.` }
+    return null
+  },
+
+  // Search results look like a category page: card grid with prices, sort and filters, also on a phone
+  recWctdeyEyTRSFcU: (ev, f) => {
+    const cards = MEASURED.recabn64gTwNLfVr6(ev, f)
+    if (cards?.answer !== 'pass') return cards
+    const controls = MEASURED.recUUD0aehm1xJOs6(ev, f)
+    if (controls?.answer === 'fail') return { answer: 'fail', evidence: `Search results show product cards, but: ${controls.evidence.charAt(0).toLowerCase()}${controls.evidence.slice(1)}` }
+    if (controls?.answer === 'pass') return { answer: 'pass', evidence: `${cards.evidence} ${controls.evidence}` }
+    if (controls?.answer === 'na') return cards
+    return null
+  },
+
+  // Product page: full ingredient list or nutrition / supplement facts, as text (tabs count) or a sharp zoomable image
+  recOEOW9SVt4lVp8t: (_ev, f) => {
+    const r = f.ingredients as import('./capture').Ingredients | null | undefined
+    if (!r) return null
+    if (r.fullText) return { answer: 'pass', evidence: r.items >= 6 ? `The full ingredient list is on the page as text ("${r.heading}", ${r.items} ingredients).` : `The ingredient list is on the page as text ("${r.heading}": ${r.snippet.slice(0, 80)}).` }
+    if (r.nutrition) return { answer: 'pass', evidence: `The nutrition or supplement facts are on the page as text ("${r.heading}").` }
+    const zoom = (f.zoom as { zoom?: string } | null | undefined)?.zoom
+    if (r.image && r.image.file >= 1000 && (zoom === 'hover' || zoom === 'lightbox')) return { answer: 'pass', evidence: `The ingredient label is a sharp image (${r.image.file}px wide) that can be zoomed.` }
+    if (r.image && r.image.file > 0 && r.image.file < 600 && !r.heading) return { answer: 'fail', evidence: `The ingredients are only in an image ${r.image.file}px wide: too small to read.` }
+    if (r.keyOnly) return { answer: 'fail', evidence: 'The page lists only "key ingredients", not the full ingredient list.' }
+    // nothing found: the product may have no ingredients (tools, accessories): the model decides
+    return null
+  },
+
+  // Does the page give Google its shipping and returns details (structured data)? (JSON-LD or microdata,
+  // on the product's offer or on the store). Airtable: pass with both, fail with neither, not relevant
+  // without product data; only one of the two is left open ("could not check") until that case is decided.
+  recJz9Awcl2ziJYy2: (_ev, f) => {
+    const s = f.shippingReturns as { product: boolean; shipping: boolean; returns: boolean; invalid: number } | undefined
+    if (!s) return null
+    if (!s.product) {
+      // broken JSON-LD may hide the product data: we cannot say there is none
+      if (s.invalid > 0) return null
+      return { answer: 'na', evidence: 'The page has no product structured data at all, so there is nothing to add shipping and returns to (see the structured data checkpoint).' }
+    }
+    if (s.shipping && s.returns) return { answer: 'pass', evidence: 'The product structured data tells Google the shipping details and the return policy, so they can show in Google listings.' }
+    if (!s.shipping && !s.returns && s.invalid === 0) return { answer: 'fail', evidence: 'The product structured data has no shipping details and no return policy, so Google cannot show delivery cost or returns under the product in its listings.' }
     return null
   },
 
@@ -466,9 +861,19 @@ export const MEASURED: Record<string, Measure> = {
   // measurement can judge it. Not seen → couldn't check (often geo-targeted to EU visitors).
   recqdZbBbXoGLLZYV: (ev) => {
     const c = (ev.mobileFacts as Record<string, any>)?.cookieBanner
-    if (!c?.found) return { answer: 'unknown', evidence: 'No cookie banner was shown to our visit (stores often show it only to EU visitors), so we could not check it.' }
+    if (!c) return { answer: 'unknown', evidence: 'The phone view of the page could not be captured, so we could not look for a cookie banner.' }
+    // scans run in an EU region (vercel.json: fra1). The region the page was captured in counts (older scans
+    // did not record it: then the region this runs in)
+    const region = typeof c.region === 'string' ? c.region : c.region === null ? '' : process.env.VERCEL_REGION || ''
+    const euVisit = /^(fra|cdg|dub|arn)\d/.test(region)
+    // a consent tool is installed but no banner showed: we may have missed it, never "no banner"
+    if (!c.found && c.tool) return { answer: 'unknown', evidence: `The store has a cookie consent tool (${c.tool}), but its banner did not show to our visit, so we could not check it.` }
+    // from the EU, no banner and no consent tool in the page code: the store shows none to EU shoppers
+    if (!c.found && euVisit) return { answer: 'na', evidence: 'No cookie banner was shown to our visit from the EU (Frankfurt), and the page loads no cookie consent tool, so there is no banner to judge.' }
+    if (!c.found) return { answer: 'unknown', evidence: 'No cookie banner was shown to our visit (stores often show it only to EU visitors), so we could not check it.' }
     if (c.wall) return { answer: 'fail', evidence: 'The cookie banner blocks the whole phone screen until the shopper answers it (a cookie wall).' }
     if (c.coversPct >= 60) return { answer: 'fail', evidence: `The cookie banner covers about ${c.coversPct}% of a phone screen.` }
+    if (!c.reject && !c.accept) return { answer: 'fail', evidence: 'The cookie banner has no accept or reject button: the shopper can only open the preferences or close it (consent taken by "continuing to browse").' }
     if (!c.reject) return { answer: 'fail', evidence: 'The cookie banner has no one-tap reject option next to accept.' }
     return { answer: 'pass', evidence: `The cookie banner covers about ${c.coversPct}% of a phone screen and can be accepted or rejected in one tap.` }
   },
@@ -528,12 +933,12 @@ export const MEASURED: Record<string, Measure> = {
 
   // Search checkpoints on small stores: with under 20 products the whole range fits in the menu
   ...Object.fromEntries(
-    ['recjEVPpCRkdi17EE', 'recHkGvsYH1vmYzwt', 'recPKeMkL99ewxiFu', 'rec9YqyUjHjIYlVIH', 'recWctdeyEyTRSFcU', 'recEwhpkC7Fpe6drp', 'recabn64gTwNLfVr6', 'recgzCeCt88qIsOG2'].map((id) => [
+    // (the no-results page and the search-test checkpoints have their own rules above: they check the catalog size first)
+    ['recjEVPpCRkdi17EE', 'recHkGvsYH1vmYzwt', 'rec9YqyUjHjIYlVIH'].map((id) => [
       id,
       (_ev: Evidence, f: F) => smallCatalog(f, 20),
     ]),
   ),
-  recUUD0aehm1xJOs6: (_ev: Evidence, f: F) => smallCatalog(f, 30),
 
   // Is good navigational feedback provided (active state)? The header link to this page must LOOK different.
   recB9iXaHpr1wLOzT: (_ev: Evidence, f: F) => {
@@ -581,6 +986,30 @@ export const MEASURED: Record<string, Measure> = {
     if (m.autoplaySetting?.on && (m.autoplaySetting.delayMs ?? 0) > 0 && (m.autoplaySetting.delayMs ?? 0) <= 10000)
       return { answer: 'fail', evidence: `The hero is a slider set to move to the next slide every ${Math.round((m.autoplaySetting.delayMs ?? 0) / 100) / 10} seconds on its own.` }
     return { answer: 'pass', evidence: 'The hero did not change slide on its own while we watched, so shoppers see one message.' }
+  },
+
+  // Is it obvious that the product was added to the cart? (desktop: we click Add to cart in a private
+  // window and watch for 8 to 12 s). A failure needs the store's own cart to confirm the item went in.
+  rec7y312t00iNPOu7: (_ev, f) => {
+    const a = f.addToCartFeedback as { kind: string; added: boolean | null; detail: string } | undefined
+    if (!a) return null
+    const quote = (t: string) => (t ? ` ("${t.slice(0, 80)}")` : '')
+    switch (a.kind) {
+      case 'drawer':
+        return { answer: 'pass', evidence: `After clicking Add to cart, a cart drawer opened showing the product${quote(a.detail)}, so the shopper sees right away that it worked.` }
+      case 'popup':
+        return { answer: 'pass', evidence: `After clicking Add to cart, a cart notice popped up for the product${quote(a.detail)}, so the shopper sees right away that it worked.` }
+      case 'message':
+        return { answer: 'pass', evidence: `After clicking Add to cart, the page said so${quote(a.detail)}.` }
+      case 'cartPage':
+        return { answer: 'pass', evidence: 'After clicking Add to cart, the store takes the shopper to the cart, which shows the product.' }
+      case 'countOnly':
+        return a.added === true ? { answer: 'fail', evidence: 'After clicking Add to cart, the item went into the cart, but only the small count in the header changed: no drawer, pop-up or "Added" message. Shoppers miss this and click again.' } : null
+      case 'nothing':
+        return a.added === true ? { answer: 'fail', evidence: 'After clicking Add to cart, the item went into the cart, but nothing on screen changed. Shoppers think the button did not work and click again.' } : null
+      default:
+        return null
+    }
   },
 
   // Does the product page have an option for potential customers to ask questions? (a chat widget in the page code)

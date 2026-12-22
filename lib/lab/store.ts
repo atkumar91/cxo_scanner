@@ -10,10 +10,16 @@
 // newest from the folder listing. Supabase's CDN served stale copies of overwritten files for minutes.
 // Customer scans are never stored here.
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import { patchVersions } from './patch'
 import { noStoreFetch } from '@/lib/supabaseFetch'
 import type { Evidence, Tile } from '@/lib/scanV2/capture'
 import type { V2Row } from '@/lib/scanV2'
 import type { ScanRule } from '@/lib/conversionCheckpoints/getCheckpointRules'
+import { labelPath } from '@/lib/lab/labelling'
+import { captureGaps } from '@/lib/scanV2/captureGaps'
+
+import { collectPages, type LabFlag } from '@/lib/lab/flagRules'
+import type { TeachSet } from '@/lib/scanV2/examples'
 
 /** Which part of the evidence each saved image is, so it can be rebuilt for a re-judge. */
 type ImageRole = 'desktop' | 'mobile' | 'tab' | 'gallery' | 'mobileMenu' | 'cartHeader' | 'emptyCart' | 'cartView' | 'cartPage' | 'mobileCartView' | 'mobileCartPage' | 'checkout' | 'mobileCheckout'
@@ -47,10 +53,13 @@ export type LabScan = {
   createdAt: string
   niche: string
   cartKind?: string
+  /** why desktop checkout was not captured (lib/scanV2/captureGaps), absent when it was */
+  checkoutGap?: string
   shopify: boolean
   checkpoints: LabCheckpoint[]
   answers: { id: string; answer: LabAnswer; reason: string; coveredByShopify?: boolean; rule?: string; seen?: string[]; by?: string; check?: boolean; first?: { answer: string; reason: string }; second?: { answer: string; reason: string } }[]
-  images: { label: string; file: string; role?: ImageRole }[]
+  /** areas: where the header, buy box, gallery and footer sit in the image (scans from 18 Dec on), for the lab's zoom */
+  images: { label: string; file: string; role?: ImageRole; areas?: Tile['areas'] }[]
   /** The checkpoints as judged (full definitions), for re-judging when Airtable is unreachable. */
   rules?: ScanRule[]
   /** When the answers were last produced, and by which model. */
@@ -125,7 +134,7 @@ export async function saveTestScan(input: { id: string; url: string; email: stri
   const tiles = roleTiles(ev)
   // unique names per save: a re-scan never overwrites a screenshot (overwritten files read back stale)
   const stamp = Date.now().toString(36)
-  const images: { label: string; file: string; role: ImageRole }[] = []
+  const images: { label: string; file: string; role: ImageRole; areas?: Tile['areas'] }[] = []
   for (let start = 0; start < tiles.length; start += 6) {
     const chunk = await Promise.all(
       tiles.slice(start, start + 6).map(async ({ role, tile }, j) => {
@@ -137,7 +146,7 @@ export async function saveTestScan(input: { id: string; url: string; email: stri
           if (attempt >= 2) throw new Error(`could not save ${file}: ${error.message}`)
           await new Promise((r) => setTimeout(r, 500 * (attempt + 1)))
         }
-        return { label: tile.label, file, role }
+        return { label: tile.label, file, role, ...(tile.areas ? { areas: tile.areas } : {}) }
       }),
     )
     images.push(...chunk)
@@ -155,6 +164,7 @@ export async function saveTestScan(input: { id: string; url: string; email: stri
     createdAt: new Date().toISOString(),
     niche: input.niche,
     cartKind: ev.cartKind,
+    checkoutGap: captureGaps(ev).find((g) => g.area === 'checkout' && g.device === 'desktop')?.code,
     shopify: !!ev.isShopify,
     checkpoints: input.rules.map(toCheckpoint),
     answers: toAnswers(input.results),
@@ -199,11 +209,41 @@ async function upload(store: Awaited<ReturnType<typeof bucket>>, path: string, d
 const KEEP_VERSIONS = 5
 
 /** Save a new version under `folder` (never overwrite), keep the last few. */
+// the time first (fixed width, so names sort in time order), then a random tail: two saves in the same
+// millisecond get two files instead of one silently replacing the other
+const versionName = () => `${String(Date.now()).padStart(15, '0')}-${Math.random().toString(36).slice(2, 8)}.json`
+
 async function writeVersion(store: Awaited<ReturnType<typeof bucket>>, folder: string, data: unknown) {
-  await upload(store, `${folder}/${String(Date.now()).padStart(15, '0')}.json`, data)
+  const name = versionName()
+  await upload(store, `${folder}/${name}`, data)
   const { data: files } = await store.list(folder, { limit: 100 })
   const old = (files || []).map((f) => f.name).filter((n) => n.endsWith('.json')).sort().reverse().slice(KEEP_VERSIONS)
   if (old.length) await store.remove(old.map((n) => `${folder}/${n}`)).catch(() => {})
+  return name
+}
+
+/** Change only some keys of a versioned map (see lib/lab/patch.ts). */
+async function patchVersioned<T>(folder: string, patch: Record<string, T | null>, legacy?: string): Promise<Record<string, T>> {
+  const store = await bucket()
+  const names = async () => ((await store.list(folder, { limit: 100 })).data || []).map((f) => f.name).filter((n) => n.endsWith('.json'))
+  return patchVersions<T>(
+    {
+      list: names,
+      read: async (name) => (name ? readJson<Record<string, T>>(`${folder}/${name}`) : legacy ? readJson<Record<string, T>>(legacy) : null),
+      write: (data) => writeVersion(store, folder, data),
+    },
+    patch,
+  )
+}
+
+export async function patchLabels(id: string, patch: Record<string, LabLabel | null>) {
+  return patchVersioned<LabLabel>(`labels/${safeId(id)}`, patch, `labels/${safeId(id)}.json`)
+}
+export async function patchNotes(id: string, patch: Record<string, string | null>) {
+  return patchVersioned<string>(`notes/${safeId(id)}`, patch)
+}
+export async function patchModes(id: string, patch: Record<string, LabelMode | null>) {
+  return patchVersioned<LabelMode>(`modes/${safeId(id)}`, patch)
 }
 
 /** The newest version under `folder`, or the legacy single file. */
@@ -455,4 +495,109 @@ export async function getSuggestions(id: string): Promise<Record<string, LabSugg
 }
 export async function saveSuggestions(id: string, data: Record<string, LabSuggestion>) {
   await writeVersion(await bucket(), `suggestions/${safeId(id)}`, data)
+}
+
+// Calibration (lib/lab/labelling.ts): a second labeller's blind labels for a scan, kept apart from Louis's
+// (labels/<scan>) so they never change his labels or the accuracy table.
+export type CalibLabels = { labels: Record<string, LabLabel>; notes: Record<string, string> }
+
+export async function getCalib(name: string, scanId: string): Promise<CalibLabels> {
+  return (await readLatest<CalibLabels>(labelPath(safeId(scanId), safeId(name)))) || { labels: {}, notes: {} }
+}
+
+export async function saveCalib(name: string, scanId: string, data: CalibLabels) {
+  await writeVersion(await bucket(), labelPath(safeId(scanId), safeId(name)), data)
+}
+
+/** Scans a labeller has calibration labels for. */
+export async function listCalibScans(name: string): Promise<string[]> {
+  const { data, error } = await (await bucket()).list(`calib/${safeId(name)}`, { limit: 1000 })
+  if (error) throw error
+  return (data || []).filter((d) => d.name && !d.name.endsWith('.json')).map((d) => d.name)
+}
+
+// Time per label (lib/lab/labelling.ts labelSpeed): { [checkpoint]: { ms, at } } per scan, the latest label's.
+export type LabelTimings = Record<string, { ms: number; at: string }>
+
+export async function getTimings(scanId: string): Promise<LabelTimings> {
+  return (await readLatest<LabelTimings>(`timing/${safeId(scanId)}`)) || {}
+}
+
+export async function addTimings(scanId: string, timings: Record<string, number>) {
+  const at = new Date().toISOString()
+  const next = { ...(await getTimings(scanId)), ...Object.fromEntries(Object.entries(timings).map(([cp, ms]) => [cp, { ms, at }])) }
+  await writeVersion(await bucket(), `timing/${safeId(scanId)}`, next)
+}
+
+// "This looks wrong" flags (lib/lab/flagRules.ts): one versioned folder per lab scan and checkpoint.
+const flagFolder = (labId: string, checkpoint: string) => `flags/${safeId(labId)}__${safeId(checkpoint)}`
+
+export async function getFlag(labId: string, checkpoint: string): Promise<LabFlag | null> {
+  return readLatest<LabFlag>(flagFolder(labId, checkpoint))
+}
+
+export async function saveFlag(f: LabFlag) {
+  await writeVersion(await bucket(), flagFolder(f.labId, f.checkpoint), f)
+}
+
+/** Every flag (newest version each), newest first. */
+export async function listFlags(limit = 5000): Promise<LabFlag[]> {
+  const store = await bucket()
+  // listed by name, not date: read every page, or whole lab id ranges would drop out past one page
+  const entries = await collectPages(async (offset, size) => {
+    const { data, error } = await store.list('flags', { limit: size, offset })
+    if (error) throw error
+    return data || []
+  }, 1000, limit)
+  const folders = entries.filter((d) => d.name && !d.name.endsWith('.json')).map((d) => `flags/${d.name}`)
+  const out: LabFlag[] = []
+  for (let i = 0; i < folders.length; i += 20) out.push(...((await Promise.all(folders.slice(i, i + 20).map((f) => readLatest<LabFlag>(f)))).filter(Boolean) as LabFlag[]))
+  return out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+}
+
+// Teaching examples (lib/scanV2/examples.ts): one versioned set per checkpoint, crops beside it. Lab bucket
+// only: never Airtable's "Examples" field, which customers see.
+const teachFolder = (checkpoint: string) => `teach/${safeId(checkpoint)}`
+
+export async function getTeachSet(checkpoint: string): Promise<TeachSet | null> {
+  return readLatest<TeachSet>(teachFolder(checkpoint))
+}
+
+export async function saveTeachSet(set: TeachSet) {
+  await writeVersion(await bucket(), teachFolder(set.checkpoint), set)
+}
+
+export async function listTeachSets(): Promise<TeachSet[]> {
+  const store = await bucket()
+  const { data, error } = await store.list('teach', { limit: 1000 })
+  if (error) throw error
+  const ids = (data || []).filter((d) => d.name && !d.name.endsWith('.json')).map((d) => d.name)
+  return (await Promise.all(ids.map((id) => getTeachSet(id)))).filter(Boolean) as TeachSet[]
+}
+
+/** Saves a crop; returns its storage path (kept on the example). */
+export async function saveTeachImage(checkpoint: string, id: string, jpeg: Buffer): Promise<string> {
+  const file = `${teachFolder(checkpoint)}/img/${safeId(id)}.jpg`
+  const { error } = await (await bucket()).upload(file, jpeg, { contentType: 'image/jpeg', upsert: true })
+  if (error) throw new Error(`could not save the example image: ${error.message}`)
+  return file
+}
+
+export async function removeTeachImage(path: string) {
+  await (await bucket()).remove([path]).catch(() => {})
+}
+
+/** Short-lived links to the crops, for the lab page. */
+export async function teachImageUrls(paths: string[]): Promise<Record<string, string>> {
+  if (!paths.length) return {}
+  const { data, error } = await (await bucket()).createSignedUrls(paths, 60 * 60)
+  if (error) throw error
+  return Object.fromEntries((data || []).map((d, i) => [paths[i], d.signedUrl || '']))
+}
+
+/** A crop as a data URL, for the judge (images go to the AI inline). Null when it can't be read. */
+export async function teachImageData(path: string): Promise<string | null> {
+  const { data, error } = await (await bucket()).download(path)
+  if (error || !data) return null
+  return `data:image/jpeg;base64,${Buffer.from(await data.arrayBuffer()).toString('base64')}`
 }

@@ -3,6 +3,98 @@
 What changed, why, and how to undo it. Newest first. Rules, accuracy and lessons per checkpoint are in
 `knowledge/checkpoints/` (nightly snapshot); this file is for decisions about the engine and the offer.
 
+## 14 Dec 2026: weekly accuracy email (branch `feat/weekly-accuracy-email`, not merged)
+
+ClickUp subtask 9 (subtask 8 skipped: done for the paid report, per Louis's comment). Specs:
+`docs/superpowers/specs/2026-12-14-weekly-email-*.md`.
+
+- **Why:** nobody should have to open the lab to know what changed.
+- **What:** every Monday 07:00 UTC, info@cxo.studio gets: Ready for Live (agreement, stores, a Promote link),
+  Back to Draft (Live under 90% or unstable), Most flagged this week (once the flags feature is merged), totals
+  Live / Draft / Off and the pooled accuracy of Live checkpoints. `GET /scan/api/lab/weekly?dry=1&key=…` shows it
+  without sending.
+- **Promote in 2 clicks, no key in the email:** each link carries a signature that can only promote that one
+  checkpoint to Live, for 8 days; it opens the Drafts page on a card with "Promote to Live". Nothing goes Live by
+  itself.
+- **Undo:** remove the cron line in `vercel.json`, or revert the branch.
+
+## 14 Dec 2026: label faster and better (branch `feat/label-faster`, not merged)
+
+ClickUp subtask 5. The referee model (Step 3, point 3) is Louis's, per his comment, and not in this branch.
+Specs: `docs/superpowers/specs/2026-12-14-label-*.md`.
+
+- **Unsure, with a reason:** "Can't tell" is now **Unsure** (key U, S still works; stored the same, still left out
+  of accuracy) and needs one line why; `/scan/lab/unsure` lists them for Louis.
+- **Zoom:** desktop and mobile screenshots open on the part "Seen in" names (first screen / header / menu / buy box
+  / pop-up → the top; footer → the footer); the rest is one click away.
+- **Calibration:** `/scan/lab/<scan>?as=<name>` lets a second person label blind into their own set (never Louis's,
+  never counted); `/scan/lab/calibration?as=<name>` shows agreement and disagreements; calibrated at 90% over 3 stores.
+- **Queue:** Measured checkpoints first; the median time per label this week vs before.
+- **Undo:** revert the branch; the new storage folders (`calib/`, `timing/`) are harmless.
+
+## 14 Dec 2026: cart and checkout screenshots on every store (branch `feat/cart-checkout-updates`, not merged)
+
+ClickUp subtask 4. Specs: `docs/superpowers/specs/2026-12-14-cart-checkout-*.md`. Not yet measured on real
+stores: the audit (≥18/20 stores) runs once the Vercel preview has working env variables.
+
+### A reason for every missing cart or checkout picture
+- **Why:** "couldn't check" on ~49 cart and checkout checkpoints, with no way to tell why; customers saw our raw
+  capture notes ("remote browser: no checkout form found (/password)…").
+- **What:** one reason per area and device (`lib/scanV2/captureGaps.ts`). Customers read a plain sentence; the
+  team alert lists "Checkout not captured on desktop: blocked (…)"; the lab header shows `checkout: <reason>`;
+  every scan's `diag` carries the counts and reasons.
+- **Undo:** revert the commits; no data or env change.
+
+### Never an order, never payment details
+- **Why:** the capture followed the rule by convention only.
+- **What:** `lib/scanV2/checkoutSafety.ts`. Checkout may only type into `countryCode`, `zone`, `address1`,
+  `postalCode`, `city`. Order-submit and card-vault requests are aborted and logged
+  (`[capture] BLOCKED order/payment request`). On Browserbase pages Chrome pauses only those URLs.
+
+### Fewer stores without a cart or checkout
+- Sold out → another available product fills the cart (cart and checkout steps only). Owner decision.
+- Minimum-quantity apps: one retry at the quantity they ask for (2 to 10).
+- Age gates: the "yes" button is clicked (product page only). Owner decision.
+- Required engraving / gift-message fields: `Test` (never email, phone, name or card fields). Owner decision.
+- Checkout: cookie banners hidden (EU Browserbase IPs), never clicked.
+- Browserbase: 20 s to open and to connect a session, one retry; desktop checkout kept when mobile is late.
+- **Undo:** each is its own commit on the branch.
+
+### Capture-only audit
+- `POST /scan/api/lab/capture?key=LAB_KEY` runs the paid report's capture with no AI judging (no OpenRouter
+  cost); `scripts/eval/cart.py` runs it on the 20 stores in `scripts/eval/cart-stores.json`.
+
+## 14 Dec 2026: "This looks wrong" flags (branch `feat/looks-wrong-flags`, not merged)
+
+ClickUp subtask 6. Specs: `docs/superpowers/specs/2026-12-14-flags-*.md`.
+
+- **Why:** store owners spot wrong findings on their own store; until now only the report's "Is this
+  wrong?" existed, and it only emailed the team.
+- **What:**
+  - a "This looks wrong" link on every finding of the free results page and the report (optional one-line
+    comment);
+  - a flag points at the lab scan already saved for that scan (screenshots and answers are already kept for
+    every scan), stored in the lab bucket (`flags/`), no new table;
+  - `/scan/lab/flags`: grouped by checkpoint, undecided first; Louis decides "AI was right" / "AI was wrong",
+    and both save a lab label (owner decision) that the accuracy table counts; undo restores the earlier label;
+  - the accuracy list shows flags in the last 30 days per checkpoint.
+- **Kept:** report flags still email the team; free-scan flags go to the lab only. No customer email on a flag.
+- **Undo:** revert the branch's commits; flags already saved stay in `flags/` in the lab bucket, harmless.
+
+## 14 Dec 2026: teach the AI with past corrections (branch `feat/teach-with-examples`, not merged)
+
+ClickUp subtask 7. Specs: `docs/superpowers/specs/2026-12-14-examples-*.md`.
+
+- **Why:** Louis's corrections are the best teaching material: 1 to 3 real examples per checkpoint ("this
+  screenshot = fail, because …") instead of ever longer rules.
+- **What:** "Teach the AI" on a lab screenshot saves a cropped example with the correct answer and one line why
+  (max 3 per checkpoint, small crops, lab bucket only). "Measure" judges the checkpoint again on its labelled lab
+  scans with and without the examples and turns them on only when it was under 90% and agreement went up. Active
+  examples go into the main judge's request for that checkpoint. The lab home shows "examples n/3 · on · before →
+  after".
+- **Cost:** nothing changes until a set is measured and on; measuring is ~2 AI calls per labelled scan (max 40).
+- **Undo:** turn a set off in the lab (instant), or revert the branch.
+
 ## 8 Dec 2026: launch on LinkedIn
 
 ### Paid report hidden from the public

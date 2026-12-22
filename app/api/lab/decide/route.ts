@@ -2,7 +2,7 @@
 // The label becomes the winner's answer (it stays yours if you were right), the why is kept as the
 // scan's note and in the checkpoint's decisions: the material for rewriting its rule.
 import { NextRequest, NextResponse } from 'next/server'
-import { addDecision, getLabels, getNotes, getTestScan, labAllowed, saveLabels, saveNotes, type LabLabel } from '@/lib/lab/store'
+import { addDecision, getLabels, getTestScan, labAllowed, type LabLabel, patchLabels, patchNotes } from '@/lib/lab/store'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,8 +20,9 @@ export async function POST(req: NextRequest) {
     const answer = b.winner === 'you' ? you : b.winner === 'scanner' ? a.answer : a.second?.answer || ''
     if (!['pass', 'fail', 'na'].includes(answer)) return NextResponse.json({ error: 'No answer to keep for this choice' }, { status: 400 })
     const why = (b.why || '').trim().slice(0, 500)
-    await saveLabels(scan.id, { ...labels, [b.checkpoint]: answer as LabLabel })
-    if (why) await saveNotes(scan.id, { ...(await getNotes(scan.id)), [b.checkpoint]: why })
+    // only this checkpoint changes (ticket 5: no whole-map rewrite that could drop a label saved meanwhile)
+    await patchLabels(scan.id, { [b.checkpoint]: answer as LabLabel })
+    if (why) await patchNotes(scan.id, { [b.checkpoint]: why })
     await addDecision(b.checkpoint, { scan: scan.id, url: scan.url, you, scanner: a.answer, second: a.second?.answer || '', winner: b.winner as 'you' | 'scanner' | 'second', answer, why, at: new Date().toISOString() })
     return NextResponse.json({ ok: true, label: answer })
   } catch (e) {

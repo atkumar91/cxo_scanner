@@ -8,6 +8,8 @@ import { captureEvidence, PageCheckError, type Evidence, type Tile } from './cap
 import { judge, V2_MODEL, REFEREE_MODEL, type Niche, type Rule, type Verdict } from './judge'
 import { recall, remember } from './memory'
 import { MEASURED } from './measured'
+import { captureGaps, captureSummary, gapSentence } from './captureGaps'
+import { loadJudgeExamples } from '@/lib/lab/teach'
 
 export { PageCheckError }
 
@@ -140,7 +142,7 @@ async function galleryTiles(ev: Evidence): Promise<Tile[]> {
 /** Minified files and browser caching: Shopify handles its own, apps often do not. */
 const APP_CAUSED = new Set(['rec18dg644AXcffV0', 'receyw3XXgQfA6ylx', 'recJIKYF3A1cqKzEn'])
 
-export async function judgeEvidence(ev: Evidence, rules: Rule[], apiKey: string, opts: { guards?: boolean; gallery?: boolean; referee?: boolean; memory?: boolean } = {}) {
+export async function judgeEvidence(ev: Evidence, rules: Rule[], apiKey: string, opts: { guards?: boolean; gallery?: boolean; referee?: boolean; memory?: boolean; exceptLabId?: string; exceptStore?: string } = {}) {
   if (opts.gallery) (ev as { useGallery?: boolean }).useGallery = true
   ev.sellsOnline = sellsOnline(ev)
   await backfillDiscounts(ev)
@@ -183,7 +185,8 @@ export async function judgeEvidence(ev: Evidence, rules: Rule[], apiKey: string,
   // (scans only: the lab's re-judge must judge fresh to measure stability)
   const recalled = opts.memory ? await recall(ev, aiRules) : { verdicts: new Map<string, Verdict>(), niche: undefined }
   const freshRules = aiRules.filter((r) => !recalled.verdicts.has(r.id))
-  const fresh = freshRules.length ? await judge(ev, freshRules, apiKey) : { niche: recalled.niche as Niche, verdicts: [] as Verdict[], usage: { calls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 } }
+  // Louis's past corrections, for checkpoints where a measurement showed they help (lib/lab/teach.ts)
+  const fresh = freshRules.length ? await judge(ev, freshRules, apiKey, { examples: await loadJudgeExamples(freshRules, { exceptLabId: opts.exceptLabId, exceptStore: opts.exceptStore }) }) : { niche: recalled.niche as Niche, verdicts: [] as Verdict[], usage: { calls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 } }
   const niche = (recalled.verdicts.size && recalled.niche) || fresh.niche
   const verdicts = [...fresh.verdicts, ...Array.from(recalled.verdicts.values())]
   const usage = fresh.usage
@@ -213,6 +216,7 @@ export async function judgeEvidence(ev: Evidence, rules: Rule[], apiKey: string,
   // definitions the model keeps breaking (threshold read as a shipping cost, generic header entries, cart read as the buy box)
   // where the evidence sits must match Airtable "Seen in": the same rule for every checkpoint
   applySeenIn(rules, byId, verdicts)
+  deriveSearchPage(rules, byId)
   if (opts.guards !== false) applyGuards(rules, byId, typeof ev.facts?.catalogSize === 'number' ? ev.facts.catalogSize : undefined)
   // a device that was not captured: its own checkpoints cannot be judged (the model otherwise borrows the other device)
   for (const [dev, tiles] of [['Mobile only', ev.mobileTiles], ['Desktop only', ev.desktopTiles]] as const)
@@ -221,15 +225,18 @@ export async function judgeEvidence(ev: Evidence, rules: Rule[], apiKey: string,
         if (r.device === dev) byId.set(r.id, { answer: 'unknown', evidence: `The ${dev === 'Mobile only' ? 'mobile' : 'desktop'} version of the page could not be captured, so we could not check this.` })
   // no picture of a filled cart: cart checkpoints cannot be judged (the model otherwise borrows the product page)
   const filledCart = !!(ev.cartView || ev.cartPage?.length || ev.mobileCartView || ev.mobileCartPage?.length)
+  // why a picture is missing, in words a store owner reads (never our raw capture note)
+  const gaps = captureGaps(ev)
+  const gapCode = (area: 'cart' | 'checkout') => gaps.find((g) => g.area === area && g.device === 'desktop')?.code ?? gaps.find((g) => g.area === area)?.code ?? 'other'
   if (!filledCart)
     for (const r of rules)
       if (/cart/i.test(r.area || '') && r.id !== EMPTY_CART && !settled.has(r.id) && !byId.get(r.id)?.coveredByShopify && byId.get(r.id)?.answer !== 'na')
-        byId.set(r.id, { answer: 'unknown', evidence: 'We could not open the cart with a product in it on this store, so we could not check this.' })
+        byId.set(r.id, { answer: 'unknown', evidence: gapSentence(gapCode('cart'), 'cart') })
   // no picture of checkout: checkout checkpoints cannot be judged (Shopify defaults stay covered)
   if (!ev.checkout?.length)
     for (const r of rules)
       if ((r as { pageTypeIds?: string[] }).pageTypeIds?.includes('recOkHTZH3nxsQNMb') && !settled.has(r.id) && !byId.get(r.id)?.coveredByShopify && byId.get(r.id)?.answer !== 'na')
-        byId.set(r.id, { answer: 'unknown', evidence: `We could not open checkout on this store${ev.checkoutNote ? ` (${ev.checkoutNote})` : ''}, so we could not check this.` })
+        byId.set(r.id, { answer: 'unknown', evidence: gapSentence(gapCode('checkout'), 'checkout') })
   // niche rules are facts in Airtable, not the model's call: they override any answer
   for (const r of rules) {
     const n = nicheVerdict(r, niche)
@@ -258,6 +265,10 @@ export async function judgeEvidence(ev: Evidence, rules: Rule[], apiKey: string,
       ...(disagree ? { check: true, first: { answer: firstAnswer, reason: v?.evidence || '' }, second: { answer: ref!.answer, reason: ref!.evidence } } : ref && !settled.has(r.id) ? { second: { answer: ref.answer, reason: ref.evidence } } : {}),
     }
   })
+  // why each "couldn't check" happened, one line per reason (the model's own unknowns included)
+  const unknownBy = new Map<string, string[]>()
+  for (const r of results) if (r.status === 'unknown') unknownBy.set(r.check ? 'the two judges disagree' : r.reason, [...(unknownBy.get(r.check ? 'the two judges disagree' : r.reason) || []), r.ruleId])
+  if (unknownBy.size) console.warn(`[scanV2] couldn't check ${Array.from(unknownBy.values()).flat().length} of ${results.length} checkpoints on ${ev.url}:\n${Array.from(unknownBy).map(([why, ids]) => `  ${ids.length} × ${why.slice(0, 160)} (${ids.join(', ')})`).join('\n')}`)
   return { results, niche, measured, usage }
 }
 
@@ -272,9 +283,8 @@ export async function runScanV2(url: string, rules: Rule[], apiKey: string, opts
   const diag = {
     facts: Object.keys(ev.facts).length,
     tiles: `${ev.desktopTiles.length}+${ev.mobileTiles.length}`,
-    cart: ev.cartTest,
+    ...captureSummary(ev),
     cartTile: !!ev.cartHeader,
-    cartKind: ev.cartKind,
     emptyCart: !!ev.emptyCart,
     cartImages: [ev.cartView, ...(ev.cartPage || []), ev.mobileCartView, ...(ev.mobileCartPage || [])].filter(Boolean).length,
     shopify: !!ev.isShopify,
@@ -307,4 +317,23 @@ function applySeenIn(rules: Rule[], byId: Map<string, { answer: string; evidence
     if (seen.some(ok)) continue
     byId.set(r.id, { answer: 'fail', evidence: `This is only on the ${seen.join(' and ').toLowerCase()}, not where it counts (${allowed.join(', ').toLowerCase()}).`, seen, by: 'Seen in' } as any)
   }
+}
+
+/**
+ * #6 "search results look like a category page" is #6b (product cards) and #6c (filter and sort) together.
+ * Its measured rule only uses the code's own measurements; when the model answered #6b or #6c, take the
+ * final answers of the two, so #6 is not left "could not check" next to two answered checkpoints.
+ */
+function deriveSearchPage(rules: Rule[], byId: Map<string, Answer & { coveredByShopify?: boolean }>) {
+  const S6 = 'recWctdeyEyTRSFcU', S6B = 'recabn64gTwNLfVr6', S6C = 'recUUD0aehm1xJOs6'
+  const cur = byId.get(S6)
+  if (!rules.some((r) => r.id === S6) || (cur && cur.answer !== 'unknown')) return
+  const cards = byId.get(S6B), controls = byId.get(S6C)
+  if (!cards || cards.answer === 'unknown') return
+  const low = (t: string) => t.charAt(0).toLowerCase() + t.slice(1)
+  if (cards.answer === 'na') return void byId.set(S6, { answer: 'na', evidence: cards.evidence })
+  if (cards.answer === 'fail') return void byId.set(S6, { answer: 'fail', evidence: `The search results do not look like a category page: ${low(cards.evidence)}` })
+  if (!controls || controls.answer === 'unknown') return
+  if (controls.answer === 'fail') return void byId.set(S6, { answer: 'fail', evidence: `Search results show product cards, but: ${low(controls.evidence)}` })
+  byId.set(S6, { answer: 'pass', evidence: controls.answer === 'pass' ? `${cards.evidence} ${controls.evidence}` : cards.evidence })
 }

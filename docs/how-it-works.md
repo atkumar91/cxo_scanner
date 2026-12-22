@@ -100,12 +100,23 @@ sequenceDiagram
 
 - Report screen: `GET /api/report/:id` (results by area, signed screenshot links).
 - Buyer actions: 3 rescans (`/api/report/:id/rescan`), thank-you page upload (`/api/report/upload`),
-  "Is this wrong?" (`/api/report/feedback` → email to the team).
+  "This looks wrong" (`/api/report/feedback` → email to the team, and a lab flag, see §7).
 - Second judge: `lib/fullReport/referee.ts`, 200 s cap. Where the two judges say the opposite, the
   checkpoint becomes "Worth checking" (`status: unknown`, `check: true`, `first`, `second`): out of
   the score, shown dashed. If the second judge is slow or fails, the page ships without it.
 - Stuck pages: the 5-minute cron re-runs them (`sweepStuckReports`).
 - Test reports without paying: `POST /api/report/test {url, email}` (test emails only).
+- Cart and checkout (product page, `lib/scanV2/capture.ts`): add to cart through Shopify's `/cart/add.js`
+  (sold out → another available product; a minimum-quantity refusal → one retry at that quantity), then the
+  cart drawer or `/cart`, then checkout's first step in Browserbase (20 s caps to open and connect, one retry,
+  100 s in all; desktop is kept when mobile runs out of time). Age gates get their "yes" clicked; required
+  engraving fields get `Test`; checkout itself is never clicked, only cookie banners are hidden there.
+- Never an order: only five address fields may be typed in checkout, and order or card requests are aborted
+  (`lib/scanV2/checkoutSafety.ts`).
+- A missing cart or checkout picture gets one reason (`password`, `blocked`, `sold_out`, `timeout`…,
+  `lib/scanV2/captureGaps.ts`): customers read a plain sentence, the team alert and the lab show the reason.
+- Capture-only audit of 20 stores, no AI judging: `POST /api/lab/capture?key=LAB_KEY` via
+  `scripts/eval/cart.py` (see `docs/checkpoints-and-testing.md`).
 
 ## 4. Emails (all through Resend, `lib/email`)
 
@@ -120,6 +131,7 @@ sequenceDiagram
 | 24 h before the call (8:00 to 21:00 their time) | Reminder with their report | Attendee | `lib/calls/bookings.ts` |
 | 1 h before the call | Join link | Attendee | `lib/calls/bookings.ts` |
 | Page failed, feedback | Alerts | Team | `lib/fullReport/run.ts`, `/api/report/feedback` |
+| Monday 07:00 UTC | Weekly accuracy: ready for Live (Promote links), back to Draft, most flagged, totals | Team (info@cxo.studio) | `lib/lab/weekly.ts`, `/api/lab/weekly` |
 
 Stops: unsubscribe link (`email_optouts`), one of each per address ever (`scan_followups`), bought →
 no offer reminder, call booked → no more follow-ups. Never sent to forte.test.only@gmail.com or
@@ -150,6 +162,7 @@ Every "Book a call" link is built by `lib/call.ts` (cxo.studio/call?name&email&s
 | Every 5 min | `/api/followups/run` (`CRON_SECRET`) | stuck reports, call reminders, follow-up emails |
 | Daily 00:00 | `/api/checkpoints/refresh` | reloads checkpoints from Airtable |
 | Daily 03:00 | `/api/keep-alive` | keeps Supabase awake |
+| Monday 07:00 UTC | `/api/lab/weekly` (`CRON_SECRET` bearer or lab key; `?dry=1` shows it without sending) | weekly accuracy email to the team |
 
 ## 7. Lab and accuracy
 
@@ -168,12 +181,36 @@ flowchart TD
   L --> ACC[Accuracy per checkpoint]
   ACC -->|90%+ on 5 stores, 3 if Measured| LIVE[Louis promotes to Live<br/>/api/lab/promote → Airtable]
   D -->|rule unclear| RW[Rewrite rule in Airtable<br/>re-judge, no new scan]
+  FL[Store owner: This looks wrong<br/>results page or report] -->|POST /api/flags| FP[Flags page]
+  FP -->|AI right / AI wrong = a label| L
+  L -->|Teach the AI: crop + answer + why| EX[Teaching examples<br/>max 3 per checkpoint]
+  EX -->|Measure: with vs without| ACC
+  EX -->|on only if it helped, under 90%| JUDGE[Judge shows them to the AI]
 ```
+
+- Flags: "This looks wrong" on every finding of the results page (`POST /api/flags {jobId, checkpoint, comment}`)
+  and the report (`/api/report/feedback`). A flag points at the lab scan already saved for that scan, so the
+  screenshots are there; the answer and reason come from the stored results, never from the browser. Stored
+  in the lab bucket under `flags/<labId>__<checkpoint>` (`lib/lab/flagRules.ts`, `lib/lab/flags.ts`).
+  `/scan/lab/flags`: grouped by checkpoint, undecided first; "AI was right" / "AI was wrong" saves a lab label
+  (review mode) that the accuracy table counts; undo restores the earlier label. The accuracy list shows each
+  checkpoint's flags in the last 30 days.
+- Teaching examples (`lib/scanV2/examples.ts`): on a lab scan, "Teach the AI" crops a screenshot into an example
+  with the correct answer and one line why (max 3 per checkpoint, ≤ 768 px, ≤ 150 KB), stored in the lab bucket
+  under `teach/<checkpoint>` (never Airtable's customer-facing "Examples"). "Measure" on the lab home judges the
+  checkpoint again on its labelled scans with and without them (estimate first; costs tokens); they turn on only
+  when the checkpoint was under 90% and agreement went up. Active examples go into the main judge's request for
+  that checkpoint (`lib/lab/teach.ts`, cached 10 min); not the double check or the second judge.
 
 - Storage: Supabase bucket `test-scans` (screenshots, evidence, answers, labels). Only test scans send
   their lab id back to the results page (a lab id there means test mode: everything unlocked).
-- Pages (all need `?key=LAB_KEY`): `/scan/lab`, `/scan/lab/<id>`, `/scan/lab/queue`, `/scan/lab/disputes`,
+- Pages (all need `?key=LAB_KEY`): `/scan/lab`, `/scan/lab/<id>`, `/scan/lab/queue`, `/scan/lab/disputes`, `/scan/lab/unsure`, `/scan/lab/calibration`, `/scan/lab/flags`,
   `/scan/lab/review`, `/scan/lab/drafts`, `/scan/admin/leads`, `/scan/admin/prospects`.
+- Labelling (`lib/lab/labelling.ts`): keys P pass · F fail · N not relevant · U unsure (one-line reason required,
+  listed for Louis on `/scan/lab/unsure`) · ← →. Desktop and mobile screenshots open on the part the checkpoint's
+  "Seen in" names (top of page or footer), the rest one click away. The queue puts Measured checkpoints first and
+  shows the median time per label (`timing/<scan>`). A second labeller calibrates with `/scan/lab/<scan>?as=<name>`
+  (blind, saved to `calib/<name>/<scan>`, never counted); `/scan/lab/calibration?as=<name>` compares with Louis.
 - Cost per scan (both judges) is shown in the lab.
 
 ## 8. Prospects (outbound, Louis only)
