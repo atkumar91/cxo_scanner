@@ -161,5 +161,35 @@ Run file: `scripts/eval/runs/cart-202612181108.json`. No OpenRouter, no Browserb
 **Found, to fix next:** the capture should answer by `CAPTURE_BUDGET_MS` (270 s), but 6 stores ran past the
 route's 300 s and returned nothing, not even the cart part. A slow store must still return what it got.
 
+**Fixed the same day (`8a0230c`):** without Browserbase, checkout ran in our own browser, desktop then mobile,
+one step after another with no time limit. Each own-browser checkout is now capped at 60 s (or what is left of
+the budget), and the phone visit gets what is left of the budget; what finished is kept, the rest is noted
+`took too long (scan time limit reached)` (code `timeout`). Runs with Browserbase are unchanged.
+
+### 9.1 Re-run of the 6 time-outs, 2026-12-18 (staging `8a0230c`, `--no-browserbase`)
+
+Run file: `scripts/eval/runs/cart-202612181203.json`. 5 of 6 now answer.
+
+| Store | Before | After | Cart (desktop / mobile) | Checkout (desktop / mobile) |
+|---|---|---|---|---|
+| ecoalf | 504, nothing | 159 s | yes / yes | no form / no form |
+| snocks | 504, nothing | 273 s | yes / took too long | no form / no form |
+| beardbrand | 504, nothing | 202 s | yes / yes | **yes / yes (good)** |
+| nuori | 504, nothing | **504 again (301 s)** | — | — |
+| helmboots | 504, nothing | 221 s | yes / yes | took too long / took too long |
+| esteden | 504, nothing | 172 s | yes / yes | no form / no form |
+
+**Totals after both runs (20 stores, no Browserbase):**
+
+- Cart on desktop **and** mobile: **13/20** (was 9): the 9 of §9 plus ecoalf, beardbrand, helmboots, esteden
+- Cart on desktop only: 3 (brooklinen, thesill, snocks)
+- No result: nuori (time-out), tiege and tiptoe (blocked at the product page), gymshark (cart not Shopify's)
+- `good` (cart + checkout on both devices): 1/20 (beardbrand)
+- Every failure has a reason.
+
+**Still open:** nuori is slow **before** checkout (it was also the slowest store in the 50-store test, 249 s), a
+part the 60 s checkout cap does not reach. The capture keeps no per-step times on staging, so the slow step is not
+known; record per-step timing first, then fix.
+
 **Still needed for "Done when":** one run with Browserbase (about 20–40 sessions, 1–2 browser hours,
 0.6–1.3 GB of proxy traffic). Check the Browserbase plan first: proxy use was already 4.78 GB this period.

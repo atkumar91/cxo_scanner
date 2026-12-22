@@ -37,7 +37,7 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
       notes,
       hiddenText,
       answers: reveal ? scan.answers : undefined,
-      images: scan.images.map((img, i) => ({ label: img.label, url: urls[i] })),
+      images: scan.images.map((img, i) => ({ label: img.label, url: urls[i], ...(img.areas ? { areas: img.areas } : {}) })),
       labels,
     })
   } catch (e) {

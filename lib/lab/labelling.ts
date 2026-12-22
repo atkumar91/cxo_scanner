@@ -59,6 +59,41 @@ export function focusTiles(labels: string[], seenIn: string[] | undefined, area?
   return { focus: f, rest: all.filter((i) => !focus.has(i)) }
 }
 
+// Zoom (ticket 5, step 3.2): scans from 18 Dec on record where the header, buy box, gallery and footer sit in
+// each desktop and mobile screenshot (lib/scanV2/capture.ts tileAreas), as fractions of the image height.
+export type ShotArea = { x?: number; y: number; w?: number; h: number }
+export type ShotAreas = Partial<Record<string, ShotArea>>
+const ZOOMABLE = new Set(['Header', 'Buy box', 'Gallery', 'Footer'])
+
+/** The page parts to zoom into for a checkpoint, or none when any of its places can't be zoomed (never hide what might be needed). */
+export function zoomPlaces(seenIn: string[] | undefined, area?: string): string[] {
+  const places = seenIn && seenIn.length ? seenIn : area ? [area] : []
+  return places.length && places.every((p) => ZOOMABLE.has(p)) ? places : []
+}
+
+/** The part of one screenshot to show, a little wider than the parts themselves; null = show it whole. */
+export function zoomBox(areas: ShotAreas | undefined, places: string[]): { x: number; y: number; w: number; h: number } | null {
+  const hits = places.map((p) => areas?.[p]).filter((a): a is ShotArea => !!a && a.h > 0)
+  if (!hits.length) return null
+  const pad = 0.02
+  const r3 = (v: number) => Math.round(v * 1000) / 1000
+  const top = Math.max(0, Math.min(...hits.map((a) => a.y)) - pad)
+  const bottom = Math.min(1, Math.max(...hits.map((a) => a.y + a.h)) + pad)
+  const left = Math.max(0, Math.min(...hits.map((a) => a.x ?? 0)) - pad)
+  const right = Math.min(1, Math.max(...hits.map((a) => (a.x ?? 0) + (a.w ?? 1))) + pad)
+  // nearly the whole picture anyway: no zoom
+  if (bottom - top > 0.9 && right - left > 0.9) return null
+  return { x: r3(left), y: r3(top), w: r3(right - left), h: r3(bottom - top) }
+}
+
+/** The screenshots that show the checkpoint's parts, when the scan recorded where they are; null = not known, use focusTiles. */
+export function focusByAreas(shots: (ShotAreas | undefined)[], places: string[]): { focus: number[]; rest: number[] } | null {
+  if (!places.length) return null
+  const all = shots.map((_, i) => i)
+  const focus = all.filter((i) => places.some((p) => shots[i]?.[p]))
+  return focus.length ? { focus, rest: all.filter((i) => !focus.includes(i)) } : null
+}
+
 /** A second labeller's name for ?as= (letters and digits, at most 20), lower case; anything else is refused. */
 export function validLabeller(as: string | null | undefined): string | null {
   return as && /^[a-z0-9]{1,20}$/i.test(as) ? as.toLowerCase() : null

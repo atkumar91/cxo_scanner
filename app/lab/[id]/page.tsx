@@ -9,7 +9,7 @@
 import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ExampleCrop } from './ExampleCrop'
-import { canSaveUnsure, focusTiles, keyAction, shouldTime, validLabeller } from '@/lib/lab/labelling'
+import { canSaveUnsure, focusTiles, keyAction, shouldTime, validLabeller, focusByAreas, zoomBox, zoomPlaces, type ShotAreas } from '@/lib/lab/labelling'
 
 /** ?as=<name>: a second labeller calibrating against Louis (their own labels, always blind). */
 const calibratingAs = () => (typeof window === 'undefined' ? null : validLabeller(new URLSearchParams(window.location.search).get('as')))
@@ -30,7 +30,7 @@ type Scan = {
   answers?: Answer[]
   /** the second judge already ran on this scan (its answers show in Compare only) */
   secondAt?: string
-  images: { label: string; url: string }[]
+  images: { label: string; url: string; areas?: ShotAreas }[]
   labels: Record<string, Label>
   notes?: Record<string, string>
   modes?: Record<string, LabelMode>
@@ -305,7 +305,12 @@ export default function LabScan({ params }: { params: { id: string } }) {
     return tab === 'cart' ? [...list].sort((a, b) => cartRank(a.label) - cartRank(b.label)) : list
   }, [scan, tab])
   // desktop and mobile: open on the screenshots the checkpoint is about ("Seen in", else its page area)
-  const focus = useMemo(() => (tab === 'desktop' || tab === 'mobile') && cp ? focusTiles(images.map((x) => x.label), cp.seenIn, cp.area) : { focus: images.map((_, n) => n), rest: [] as number[] }, [images, tab, cp])
+  // the parts to zoom into (Header, Buy box, Gallery, Footer), when the scan recorded where they sit
+  const places = useMemo(() => ((tab === 'desktop' || tab === 'mobile') && cp ? zoomPlaces(cp.seenIn, cp.area) : []), [tab, cp])
+  const focus = useMemo(
+    () => ((tab === 'desktop' || tab === 'mobile') && cp ? focusByAreas(images.map((x) => x.areas), places) || focusTiles(images.map((x) => x.label), cp.seenIn, cp.area) : { focus: images.map((_, n) => n), rest: [] as number[] }),
+    [images, tab, cp, places],
+  )
   const shownImages = useMemo(() => (wholePage ? images : focus.focus.map((n) => images[n])), [images, focus, wholePage])
   const done = scan ? scan.checkpoints.filter((c) => labels[c.id]).length : 0
   const q = key ? `?key=${encodeURIComponent(key)}` : ''
@@ -548,7 +553,7 @@ export default function LabScan({ params }: { params: { id: string } }) {
             )}
             <div className="flex flex-col gap-3">
               {shownImages.map((img) => (
-                <ExampleCrop key={img.url} img={img} checkpointId={cp.id} checkpointTitle={cp.title} store={host} labKey={key} mobile={/^mobile/i.test(img.label)} onBroken={refreshImages} labId={scan.id} label={labels[cp.id]} note={notes[cp.id]} />
+                <ExampleCrop key={`${img.url}-${cp.id}`} img={img} zoom={zoomBox(img.areas, places)} zoomName={places.join(' and ')} checkpointId={cp.id} checkpointTitle={cp.title} store={host} labKey={key} mobile={/^mobile/i.test(img.label)} onBroken={refreshImages} labId={scan.id} label={labels[cp.id]} note={notes[cp.id]} />
               ))}
               {!wholePage && focus.rest.length > 0 && (
                 <button type="button" onClick={() => setWholePage(true)} className="self-start rounded-[var(--radius-md)] border border-[var(--border)] px-3 py-2 text-sm text-[var(--text-muted)] hover:text-[var(--text)]">

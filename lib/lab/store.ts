@@ -58,7 +58,8 @@ export type LabScan = {
   shopify: boolean
   checkpoints: LabCheckpoint[]
   answers: { id: string; answer: LabAnswer; reason: string; coveredByShopify?: boolean; rule?: string; seen?: string[]; by?: string; check?: boolean; first?: { answer: string; reason: string }; second?: { answer: string; reason: string } }[]
-  images: { label: string; file: string; role?: ImageRole }[]
+  /** areas: where the header, buy box, gallery and footer sit in the image (scans from 18 Dec on), for the lab's zoom */
+  images: { label: string; file: string; role?: ImageRole; areas?: Tile['areas'] }[]
   /** The checkpoints as judged (full definitions), for re-judging when Airtable is unreachable. */
   rules?: ScanRule[]
   /** When the answers were last produced, and by which model. */
@@ -133,7 +134,7 @@ export async function saveTestScan(input: { id: string; url: string; email: stri
   const tiles = roleTiles(ev)
   // unique names per save: a re-scan never overwrites a screenshot (overwritten files read back stale)
   const stamp = Date.now().toString(36)
-  const images: { label: string; file: string; role: ImageRole }[] = []
+  const images: { label: string; file: string; role: ImageRole; areas?: Tile['areas'] }[] = []
   for (let start = 0; start < tiles.length; start += 6) {
     const chunk = await Promise.all(
       tiles.slice(start, start + 6).map(async ({ role, tile }, j) => {
@@ -145,7 +146,7 @@ export async function saveTestScan(input: { id: string; url: string; email: stri
           if (attempt >= 2) throw new Error(`could not save ${file}: ${error.message}`)
           await new Promise((r) => setTimeout(r, 500 * (attempt + 1)))
         }
-        return { label: tile.label, file, role }
+        return { label: tile.label, file, role, ...(tile.areas ? { areas: tile.areas } : {}) }
       }),
     )
     images.push(...chunk)

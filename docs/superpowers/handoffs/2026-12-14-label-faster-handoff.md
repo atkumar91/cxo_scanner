@@ -32,11 +32,11 @@ scans (Free scans / Paid reports tabs) are labelled the same way; the lab alread
 
 | Ticket | Kind | This branch |
 |---|---|---|
-| Step 1: label blind, from the rules, use the queue | Human work | Supported: blind mode and queue existed; Unsure added |
+| Step 1: label blind, from the rules, use the queue | Human work | Supported: queue and Unsure; **18 Dec: Blind is the default** on the label page and the grid (§12) |
 | Step 1: unsure with one line why → Louis | Build | Unsure (U) requires a reason; `/scan/lab/unsure` lists them |
 | Step 2: calibrate on 3 stores with Louis (90%) | Human work + tool | `?as=<name>` labels apart; `/scan/lab/calibration?as=<name>` compares |
 | Step 3.1: keys P F N U, then next | Build | Done (S kept; A/D in review mode; ← →); key legend |
-| Step 3.2: zoom to the right part | Build | Screenshots "Seen in" points to first, rest one click away |
+| Step 3.2: zoom to the right part | Build | Screenshots "Seen in" points to first, rest one click away; **18 Dec: crops into Header / Buy box / Gallery / Footer** on scans made from then on (§12, zoom spec §5) |
 | Step 3.3: referee model | Louis's | Not built (comment) |
 | Step 3.4: Measured first | Build | Queue puts Measured checkpoints that need labels first |
 | Done when: labelling takes less time (measure it) | Build | Time per first label recorded; median this week vs before on the queue page |
@@ -131,7 +131,7 @@ reloads; Delete visible while calibrating; `?as=` dropped by navigation; timing 
 **Deferred minors (not fixed):**
 - The server doesn't require a note for `skip` (UI-only rule).
 - `addTimings` read-modify-write can drop timings when two saves land together.
-- The queue reads one timing file per scan, unbatched (fine now; batch as scans grow).
+- ~~The queue reads one timing file per scan, unbatched~~ Fixed 18 Dec: cached and batched (§12).
 - Deleting a scan leaves its `calib/*/<scan>` and `timing/<scan>` (harmless).
 - An Unsure on a Measured/niche checkpoint links to a checkpoint the label page hides (opens on the first
   unlabelled instead).
@@ -143,3 +143,24 @@ reloads; Delete visible while calibrating; `?as=` dropped by navigation; timing 
 - Local `.env.local`: production Supabase, Airtable, OpenRouter, OpenAI, `LAB_KEY`, `SCAN_SELF_URL`.
 - Security: lab routes behind `labAllowed`; `?as=` restricted to `^[a-z0-9]{1,20}$` and `safeId`; calibration never
   reveals the AI's answers (server-side) and never writes Louis's labels (both client save paths and the server).
+
+## 12. Update 18 Dec 2026 (on `staging`)
+
+From the 18 Dec status report (ClickUp ticket 5). No AI calls, nothing written to the lab bucket while building;
+checks were unit tests, `tsc`, `next build` and a free local browser.
+
+| Change | What | Where |
+|---|---|---|
+| Blind by default | Label page opens Blind on every visit; Review is per visit (`?mode=review` or the switch), never remembered. Grid: Blind/Review switch, starts Blind, hides the scanner's answer until a card is labelled; "label them all" only in Review | `app/lab/[id]/page.tsx`, `app/lab/grid/page.tsx` |
+| Disputes without the second judge | New group "You against the scanner (no second opinion)" for scans the second judge never ran on; decide works there too | `app/api/lab/disputes/route.ts`, `app/lab/disputes/page.tsx` |
+| No lost labels | Labels, notes and modes saved as patches of the changed checkpoints on top of the newest version; saves landing together both survive. Label page sends `changed`; flag decisions, dispute decisions and the grid patch one checkpoint. Version files get a random tail (same-millisecond saves) | `lib/lab/patch.ts`, `lib/lab/store.ts`, the four routes; `tests/patch.test.mjs` |
+| Faster queue | Scan summaries (queue checkpoints, answered) cached per server 10 min, labels always fresh, timings cached, at most 16 storage calls at once | `lib/lab/queueCache.ts`, `app/api/lab/queue/route.ts` |
+| Zoom into the part | See the zoom spec §5 | `lib/scanV2/capture.ts` (`tileAreas`), `lib/lab/labelling.ts`, `app/lab/[id]/ExampleCrop.tsx` |
+
+Commits: `9a18858` (first four), then the zoom commit.
+
+**Still open:** the "labelled by" field and the weekly random 10% for Louis (needs one new database column,
+waiting for approval); the 3-store calibration session; the before/after time result; zoom on the grid page.
+
+**To check on the staging site (lab key):** a label page opens Blind; label a few checkpoints and decide one flag,
+both labels stay; Disputes shows "You against the scanner"; a scan made after deploy zooms buy-box checkpoints.

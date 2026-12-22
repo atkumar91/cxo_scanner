@@ -1,6 +1,6 @@
 import { homeMarket, homeUrl } from '@/lib/scanV2/market'
 import { NextRequest, NextResponse } from 'next/server'
-import { IGNORED_PRODUCT as IGNORE, productLinks } from '@/lib/scanV2/productLinks'
+import { IGNORED_PRODUCT as IGNORE, pickMain, productLinks } from '@/lib/scanV2/productLinks'
 
 /**
  * GET /api/resolve-product?url=…  → { url, resolved, how }
@@ -8,7 +8,7 @@ import { IGNORED_PRODUCT as IGNORE, productLinks } from '@/lib/scanV2/productLin
  * The free scan is a product-page scan (the 40 free checkpoints are product, header and footer
  * checks). When a store owner pastes their homepage or a collection, we scan their best-selling
  * product instead, so every free checkpoint applies:
- *   1. /collections/all?sort_by=best-selling (Shopify), first product link
+ *   1. /collections/all?sort_by=best-selling (Shopify), first product link that is not an add-on
  *   2. the page they gave, first product link in the main content
  *   3. /products.json, first product
  * A product URL, or a store we cannot read, comes back unchanged (resolved: false).
@@ -27,22 +27,25 @@ async function get(u: string) {
 
 /** A product a visitor can buy here: Shopify says it is available and it is not a hidden listing
  *  (graza.co's homepage led to 'potato-chips', tagged hidden and sold in stores only). Unknown = yes. */
-async function buyable(u: string): Promise<boolean> {
+async function productInfo(u: string): Promise<{ url: string; ok: boolean; price: number | null }> {
   try {
     const r = await fetch(`${u}.js`, { headers: { 'user-agent': UA, accept: 'application/json' }, cache: 'no-store', signal: AbortSignal.timeout(4000) })
-    if (!r.ok) return true
-    const p = (await r.json()) as { available?: boolean; tags?: string[] }
-    if (p.available === false) return false
-    if ((p.tags || []).some((t) => /^(hidden|hide|not-for-sale|in-store-only|retail-only)$/i.test(t))) return false
-    return true
+    if (!r.ok) return { url: u, ok: true, price: null }
+    const p = (await r.json()) as { available?: boolean; tags?: string[]; price?: number }
+    const price = typeof p.price === 'number' ? p.price / 100 : null // Shopify: in cents
+    if (p.available === false) return { url: u, ok: false, price }
+    if ((p.tags || []).some((t) => /^(hidden|hide|not-for-sale|in-store-only|retail-only)$/i.test(t))) return { url: u, ok: false, price }
+    return { url: u, ok: true, price }
   } catch {
-    return true
+    return { url: u, ok: true, price: null }
   }
 }
 
+/** The product to scan among the candidates (in order): buyable here, and not an add-on like a tape
+ *  measure (pickMain). Looked up at once, so the extra checks add no time. */
 async function firstBuyable(urls: string[]): Promise<string | null> {
-  for (const u of urls) if (await buyable(u)) return u
-  return null
+  const info = await Promise.all(urls.map(productInfo))
+  return pickMain(info.filter((i) => i.ok))
 }
 
 /** The product as the store's home shoppers see it: no /en-de folder on an American store (like the scan). */
