@@ -712,10 +712,20 @@ export async function cleanPage(page: Page, opts: { unroll?: boolean } = {}) {
         }
       }
       if (!doUnroll) return
-      // themes that scroll an inner wrapper instead of the document
+      // themes that scroll an inner wrapper instead of the document. Only a wrapper that holds the page:
+      // in the flow, about the screen's size. A closed menu or drawer is collapsed to height 0 with its
+      // content clipped (hang-eleven.com: div.snippet-menu-drawer, absolute, height 0): unrolling it
+      // spilled the whole menu over the product page, and the AI failed checks on the overlap (ticket 11).
+      const root = (el: Element) => el === document.documentElement || el === document.body
+      const pageWrapper = (el: Element, s: CSSStyleDeclaration) => {
+        if (root(el)) return true
+        if (s.position === 'absolute' || s.position === 'fixed') return false
+        if (el.clientHeight < vh * 0.5 || el.getBoundingClientRect().width < vw * 0.8) return false
+        return !el.closest('nav, dialog, [role="dialog"], [aria-modal="true"], [aria-hidden="true"], [class*="drawer" i], [class*="menu" i], [class*="modal" i], [class*="popup" i], [class*="visually-hidden" i], [class*="sr-only" i]')
+      }
       for (const el of [document.documentElement, document.body, ...Array.from(document.querySelectorAll('body > *, body > * > *'))]) {
         const s = getComputedStyle(el)
-        if (el.scrollHeight > el.clientHeight + 50 && /(auto|scroll|hidden)/.test(s.overflowY)) {
+        if (el.scrollHeight > el.clientHeight + 50 && /(auto|scroll|hidden)/.test(s.overflowY) && pageWrapper(el, s)) {
           const h = el as HTMLElement
           h.style.setProperty('overflow', 'visible', 'important')
           h.style.setProperty('height', 'auto', 'important')

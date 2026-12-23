@@ -22,6 +22,20 @@ test('email, phone and contact fields in a product form are never filled', () =>
     assert.equal(isSafeProductField(f), false, JSON.stringify(f))
 })
 
+test('a field whose id, placeholder, aria-label or label says email or phone is never filled, whatever its name', () => {
+  for (const f of [
+    { name: 'properties[_field1]', type: 'text', tag: 'input', id: 'recipient-email' },
+    { name: 'properties[Recipient]', type: 'text', tag: 'input', placeholder: 'Recipient e-mail address' },
+    { name: 'properties[_r]', type: 'text', tag: 'input', ariaLabel: 'Phone number for delivery' },
+    { name: 'properties[Gift]', tag: 'textarea', label: "Send to this email" },
+    { name: 'properties[x]', type: 'text', tag: 'input', label: 'Adresse courriel' },
+    { name: 'properties[x]', type: 'text', tag: 'input', placeholder: 'Telefonnummer' },
+  ])
+    assert.equal(isSafeProductField(f), false, JSON.stringify(f))
+  // an engraving field still gets "Test" when nothing about it says contact data
+  assert.equal(isSafeProductField({ name: 'properties[Engraving]', type: 'text', tag: 'input', id: 'engraving-1', placeholder: 'Up to 12 letters', label: 'Engraving' }), true)
+})
+
 const shop = 'https://store.example.com'
 test('order and payment requests are aborted', () => {
   assert.equal(isOrderOrPaymentRequest({ url: `${shop}/checkouts/unstable/graphql?operationName=SubmitForCompletion`, method: 'POST', postData: '{"operationName":"SubmitForCompletion"}' }), true)

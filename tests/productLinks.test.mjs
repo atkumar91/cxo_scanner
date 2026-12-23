@@ -66,3 +66,19 @@ test('all candidates look like add-ons → the first; none → null', () => {
   assert.equal(pickMain([c('massband'), c('size-guide')]), c('massband').url)
   assert.equal(pickMain([]), null)
 })
+
+// Ticket 11: theoodie.com builds its grid in JS; the raw HTML only holds template placeholders, which
+// were taken for products and scanned as a 404 (https://theoodie.com/products/${pData.handle})
+test('theoodie: template placeholders are not products', () => {
+  const html = page(
+    '<a href="/products/${pData.handle}">x</a><a href="/products/${productHandle}">y</a>' +
+    '<a href="/products/{{ product.handle }}">z</a><a href="/products/%7B%7Bhandle%7D%7D">e</a>' +
+    '<a href="/products/<%= handle %>">t</a><a href="/products/oodie-e-gift-card">g</a><a href="/products/kuromi-oodie">k</a>',
+  )
+  assert.deepEqual(productLinks(html, 'https://theoodie.com'), ['https://theoodie.com/products/kuromi-oodie'])
+})
+
+test('real handles with accents, dots and underscores still count', () => {
+  const html = page('<a href="/products/caf%C3%A9-cr%C3%A8me">a</a><a href="/products/tee_v2.0">b</a>')
+  assert.deepEqual(productLinks(html, O), [`${O}/products/caf%C3%A9-cr%C3%A8me`, `${O}/products/tee_v2.0`])
+})

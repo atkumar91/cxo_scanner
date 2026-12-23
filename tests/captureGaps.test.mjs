@@ -124,3 +124,18 @@ test('checkout skipped because the order guard did not start: its own reason, ne
   assert.equal(code(noCheckout('remote browser: order guard could not start, checkout skipped'), 'checkout'), 'guard_off')
   assert.match(gapSentence('guard_off', 'checkout'), /could not open checkout/)
 })
+
+test('a mobile visit that timed out is coded timeout, not other (deferred minor, 14 Dec review)', () => {
+  const full = { cartTest: 'one item added, cart now holds 1', cartView: {}, mobileCartView: {}, checkout: [{}], mobileCheckout: [{}] }
+  const g = captureGaps({ ...full, mobileCheckout: [], mobileCheckoutNote: 'our browser: mobile visit took too long' })
+  assert.deepEqual(g.map((x) => [x.device, x.code]), [['mobile', 'timeout']])
+  for (const note of ['Navigation timeout of 30000 ms exceeded', 'our browser: TimeoutError: waiting for selector', 'request timed out'])
+    assert.equal(captureGaps({ ...full, mobileCheckout: [], mobileCheckoutNote: note })[0].code, 'timeout', note)
+})
+
+test('the note keeps "another product" when that product also needed the minimum quantity', () => {
+  const n = addNote({ ok: true, count: 2, fallback: true, quantity: 2 })
+  assert.ok(n.startsWith('one item added'), n)
+  assert.match(n, /another product/)
+  assert.match(n, /quantity 2/)
+})
