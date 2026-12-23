@@ -85,17 +85,22 @@
   "decisions": [
    {
     "answer": "pass",
-    "at": "2026-12-16T07:03:13.296Z",
+    "at": "2026-12-22T12:03:04.039Z",
     "scan": "b9478c4b-d6a5-464d-b35f-49c06a70a47d",
     "scanner": "fail",
     "second": "",
     "url": "https://www.allbirds.com/products/womens-cruiser-slip-on-canvas",
-    "why": "customer flag",
+    "why": "QA test 22 Dec - will undo",
     "winner": "you",
     "you": "pass"
    }
   ],
   "notes": [
+   {
+    "at": "2026-12-15T13:18:24.310Z",
+    "note": "QA test 22 Dec - will undo",
+    "url": "https://www.allbirds.com/products/womens-cruiser-slip-on-canvas"
+   },
    {
     "at": "2026-11-09T11:59:27.043Z",
     "note": "Here, we should do like Zalando is doing. Add to cart should work no matter what. If no size has been preselected, then the moment you click Add to cart, you should see the menu to choose the size. We should never force someone to first choose a size, and we should never gray out the main CTA.",

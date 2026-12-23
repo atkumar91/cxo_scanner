@@ -58,7 +58,8 @@ Baymard button design: https://baymard.com/learn/button-design
 
 ## Lessons
 
-- 2026-12-16 · https://www.allbirds.com/products/womens-cruiser-slip-on-canvas · you right, answer pass: customer flag
+- 2026-12-22 · https://www.allbirds.com/products/womens-cruiser-slip-on-canvas · you right, answer pass: QA test 22 Dec - will undo
+- 2026-12-15 · https://www.allbirds.com/products/womens-cruiser-slip-on-canvas · note: QA test 22 Dec - will undo
 - 2026-11-09 · https://www.allbirds.com/products/mens-varsity · note: Here, we should do like Zalando is doing. Add to cart should work no matter what. If no size has been preselected, then the moment you click Add to cart, you should see the menu to choose the size. We should never force someone to first choose a size, and we should never gray out the main CTA.
 - 2026-11-09 · https://www.livemomentous.com/products/pre-workout · note: I think the add to bag is clearly visible. However the flavor lemonade is also quite visible while its the only flavor variant anyway.
 - 2026-11-09 · https://www.graza.co/products/hot-n-sweet-olive-oil-potato-chips · note: Not sold online on this page: main button is Find in Store.
