@@ -26,10 +26,17 @@ async function get(u: string) {
 }
 
 /** A product a visitor can buy here: Shopify says it is available and it is not a hidden listing
- *  (graza.co's homepage led to 'potato-chips', tagged hidden and sold in stores only). Unknown = yes. */
+ *  (graza.co's homepage led to 'potato-chips', tagged hidden and sold in stores only). Not found = no;
+ *  unknown (blocked, timed out, not Shopify) = yes. */
 async function productInfo(u: string): Promise<{ url: string; ok: boolean; price: number | null }> {
   try {
     const r = await fetch(`${u}.js`, { headers: { 'user-agent': UA, accept: 'application/json' }, cache: 'no-store', signal: AbortSignal.timeout(4000) })
+    // no such product (theoodie.com: a template placeholder taken for a link), when the page itself is
+    // gone too: a store that isn't Shopify has no .js at all. A block (403) stays unknown.
+    if (r.status === 404 || r.status === 410) {
+      const page = await fetch(u, { headers: { 'user-agent': UA, accept: 'text/html' }, redirect: 'follow', cache: 'no-store', signal: AbortSignal.timeout(4000) }).catch(() => null)
+      if (page && (page.status === 404 || page.status === 410)) return { url: u, ok: false, price: null }
+    }
     if (!r.ok) return { url: u, ok: true, price: null }
     const p = (await r.json()) as { available?: boolean; tags?: string[]; price?: number }
     const price = typeof p.price === 'number' ? p.price / 100 : null // Shopify: in cents

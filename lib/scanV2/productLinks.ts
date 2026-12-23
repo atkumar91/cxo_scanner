@@ -18,11 +18,20 @@ export function productLinks(html: string, origin: string, max = 6): string[] {
       const u = new URL(href, origin)
       if (u.origin !== origin) continue
       u.pathname = u.pathname.replace(/\/collections\/[^/]+(?=\/products\/)/, '')
+      if (!isRealHandle(u.pathname.split('/').pop() || '')) continue
       const clean = u.origin + u.pathname
       if (!out.includes(clean)) out.push(clean)
     } catch {}
   }
   return out
+}
+
+/** A handle a store really has, not a template placeholder left in the raw HTML for its scripts to
+ *  fill in (theoodie.com: /products/${pData.handle}, Liquid {{ … }}, ERB <%= … %>), which is a 404. */
+export function isRealHandle(segment: string): boolean {
+  let h = segment
+  try { h = decodeURIComponent(segment) } catch { return false }
+  return h.length > 0 && !/[\s${}<>%=`]/.test(h)
 }
 
 export { IGNORE as IGNORED_PRODUCT }
