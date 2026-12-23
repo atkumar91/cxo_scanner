@@ -2459,7 +2459,7 @@ async function measureFooterTargets(page: Page) {
 }
 
 /** The page shows a bot check (Cloudflare and the like) instead of the store. */
-async function walled(page: Page) {
+export async function walled(page: Page) {
   const title = await page.title().catch(() => '')
   const text = await page.evaluate(() => (document.body?.innerText || '').slice(0, 2000)).catch(() => '')
   return text.length < 1500 && (BOT_WALL.test(`${title} ${text}`) || /verify you are human|needs to be verified/i.test(text))
@@ -5549,6 +5549,15 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
         res = (await open(desktop, back).catch(() => res)) ?? res
       }
     }
+    // a bot check that catches a headless browser claiming to be plain Chrome (coldcultureworldwide.com,
+    // scuffers.com, hang-eleven.com from a local run, ticket 11): it lets the same browser through under its own
+    // user agent. Only when the check shows: stores that open today keep the usual desktop user agent.
+    if (await walled(desktop)) {
+      console.log('[capture] bot check on desktop, again with the browser\'s own user agent')
+      await desktop.setUserAgent(await browser.userAgent()).catch(() => {})
+      res = (await part('open.botRetry', open(desktop, desktop.url().startsWith('http') ? desktop.url() : rawUrl)).catch(() => res)) ?? res
+    }
+
     mark('desktopOpen')
 
     // page check: is this really the product page?

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import type { Page } from 'puppeteer-core'
 import { OpenRouter } from '@openrouter/sdk'
 import { launchPuppeteerBrowser } from '@/lib/puppeteer/launchPuppeteer'
-import { prepare as prepareForScan, open as openLikeScan, homeMarket, homeUrl, switchToHome } from '@/lib/scanV2/capture'
+import { prepare as prepareForScan, open as openLikeScan, homeMarket, homeUrl, switchToHome, walled } from '@/lib/scanV2/capture'
 
 /**
  * POST /api/locate: pins scan findings on the page.
@@ -76,6 +76,19 @@ export async function POST(request: NextRequest) {
     await openLikeScan(page, url)
     if (home && (await switchToHome(page, home, url).catch(() => false))) await openLikeScan(page, url).catch(() => undefined)
     if (home && homeUrl(page.url(), home.country) !== page.url()) await openLikeScan(page, homeUrl(page.url(), home.country)).catch(() => undefined)
+    // a bot check instead of the store (coldcultureworldwide.com, ticket 11: "Quick security check"): the shot was
+    // one screen of that check, so the results page fell back to the product's first screen. Those checks catch a
+    // headless browser that claims to be plain Chrome; waiting does not clear them. Load once more with the
+    // browser's own user agent (it passes there), and never pin findings on a bot check.
+    if (await walled(page)) {
+      await page.setUserAgent(await page.browser().userAgent()).catch(() => undefined)
+      await openLikeScan(page, url).catch(() => undefined)
+      if (await walled(page)) {
+        console.warn('[locate] bot check, no full-page shot:', url)
+        return NextResponse.json({ error: 'The store showed a bot check', reason: 'bot-wall' }, { status: 502 })
+      }
+      debug.push('bot check: passed with the browser\'s own user agent')
+    }
     await new Promise((r) => setTimeout(r, 800))
 
     // close the cookie banner so it doesn't cover the page we pin on. Consent apps often draw it 2 to 5 s
