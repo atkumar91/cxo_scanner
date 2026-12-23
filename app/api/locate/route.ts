@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import type { Page } from 'puppeteer-core'
 import { OpenRouter } from '@openrouter/sdk'
 import { launchPuppeteerBrowser } from '@/lib/puppeteer/launchPuppeteer'
+import { isPageResetError } from '@/lib/previewRetry'
 import { prepare as prepareForScan, open as openLikeScan, homeMarket, homeUrl, switchToHome } from '@/lib/scanV2/capture'
 
 /**
@@ -57,367 +58,386 @@ export async function POST(request: NextRequest) {
   let browser: Awaited<ReturnType<typeof launchPuppeteerBrowser>> | null = null
   try {
     browser = await launchPuppeteerBrowser({ windowSizeArg: `--window-size=${WIDTH},${D.height}` })
-    const page = await browser.newPage()
-    await page.setViewport({ width: WIDTH, height: D.height, deviceScaleFactor: 1, isMobile: D.mobile, hasTouch: D.mobile })
     const debug: string[] = []
     const withDebugEarly = request.nextUrl.searchParams.get('debug') === '1'
-    await page.setUserAgent(D.mobile ? MOBILE_UA : DESKTOP_UA)
-    // load it exactly as the scan does (language header, heavy third-party scripts blocked, delayed
-    // scripts run): some stores render a blank page to a plain headless load (deathwishcoffee.com)
-    await page.setExtraHTTPHeaders({ 'Accept-Language': 'en-US,en;q=0.9' })
-    await prepareForScan(page)
-    // the store as its home shoppers see it, like the scan (same cookies, no foreign locale folder)
-    const home = await homeMarket(url).catch(() => null)
-    if (home) {
-      url = homeUrl(url, home.country)
-      const bare = new URL(url).hostname.replace(/^www\./, '')
-      await page.setCookie({ name: 'localization', value: home.country, domain: `.${bare}`, path: '/' }, ...(home.currency ? [{ name: 'cart_currency', value: home.currency, domain: `.${bare}`, path: '/' }] : [])).catch(() => {})
-    }
-    await openLikeScan(page, url)
-    if (home && (await switchToHome(page, home, url).catch(() => false))) await openLikeScan(page, url).catch(() => undefined)
-    if (home && homeUrl(page.url(), home.country) !== page.url()) await openLikeScan(page, homeUrl(page.url(), home.country)).catch(() => undefined)
-    await new Promise((r) => setTimeout(r, 800))
+    const b = browser
+    const tabs: Page[] = []
+    // everything on the page, in one tab: open it as the scan does, clean it, list the elements, shoot it
+    const shoot = async () => {
+      const page = await b.newPage()
+      tabs.push(page)
+      await page.setViewport({ width: WIDTH, height: D.height, deviceScaleFactor: 1, isMobile: D.mobile, hasTouch: D.mobile })
+      await page.setUserAgent(D.mobile ? MOBILE_UA : DESKTOP_UA)
+      // load it exactly as the scan does (language header, heavy third-party scripts blocked, delayed
+      // scripts run): some stores render a blank page to a plain headless load (deathwishcoffee.com)
+      await page.setExtraHTTPHeaders({ 'Accept-Language': 'en-US,en;q=0.9' })
+      await prepareForScan(page)
+      // the store as its home shoppers see it, like the scan (same cookies, no foreign locale folder)
+      const home = await homeMarket(url).catch(() => null)
+      if (home) {
+        url = homeUrl(url, home.country)
+        const bare = new URL(url).hostname.replace(/^www\./, '')
+        await page.setCookie({ name: 'localization', value: home.country, domain: `.${bare}`, path: '/' }, ...(home.currency ? [{ name: 'cart_currency', value: home.currency, domain: `.${bare}`, path: '/' }] : [])).catch(() => {})
+      }
+      await openLikeScan(page, url)
+      if (home && (await switchToHome(page, home, url).catch(() => false))) await openLikeScan(page, url).catch(() => undefined)
+      if (home && homeUrl(page.url(), home.country) !== page.url()) await openLikeScan(page, homeUrl(page.url(), home.country)).catch(() => undefined)
+      await new Promise((r) => setTimeout(r, 800))
 
-    // close the cookie banner so it doesn't cover the page we pin on. Consent apps often draw it 2 to 5 s
-    // after load, and some inside a shadow root (drsquatch.com: 'Your Privacy'), so look twice now and
-    // once more right before the screenshot
-    await closeConsent(page)
-    await new Promise((r) => setTimeout(r, 1800))
-    await closeConsent(page)
-    await new Promise((r) => setTimeout(r, 700))
-    // if a click still took us off the store, go back to the page we were asked to pin
-    try {
-      if (new URL(page.url()).host !== new URL(url).host) await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 })
-    } catch {}
+      // close the cookie banner so it doesn't cover the page we pin on. Consent apps often draw it 2 to 5 s
+      // after load, and some inside a shadow root (drsquatch.com: 'Your Privacy'), so look twice now and
+      // once more right before the screenshot
+      await closeConsent(page)
+      await new Promise((r) => setTimeout(r, 1800))
+      await closeConsent(page)
+      await new Promise((r) => setTimeout(r, 700))
+      // if a click still took us off the store, go back to the page we were asked to pin
+      try {
+        if (new URL(page.url()).host !== new URL(url).host) await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 })
+      } catch {}
 
-    // newsletter popups and chat bubbles: Escape, then hide anything fixed that covers the page,
-    // and undo the scroll lock popups put on <html>/<body>
-    await page.keyboard.press('Escape').catch(() => undefined)
-    await page
-      .evaluate(() => {
-        const vw = window.innerWidth
-        const vh = window.innerHeight
-        for (const el of Array.from(document.querySelectorAll<HTMLElement>('body *'))) {
-          const st = getComputedStyle(el)
-          if (st.position !== 'fixed') continue // never sticky: buy boxes are often sticky on desktop
-          const r = el.getBoundingClientRect()
-          const big = r.width * r.height > vw * vh * 0.25
-          const z = parseInt(st.zIndex || '0', 10)
-          const isHeader = r.top <= 1 && r.height < 160
-          // a floating add-to-cart bar is the main button on some phones (gymshark.com): put it back where it
-          // sits in the page (under the size picker), so it shows on the full-page shot and pins go on it
-          if (/add to (cart|bag|basket)|buy now|ajouter au panier|in winkelwagen|in den warenkorb/i.test(el.innerText || '') && r.height < 160) {
-            el.style.setProperty('position', 'static', 'important')
-            continue
+      // newsletter popups and chat bubbles: Escape, then hide anything fixed that covers the page,
+      // and undo the scroll lock popups put on <html>/<body>
+      await page.keyboard.press('Escape').catch(() => undefined)
+      await page
+        .evaluate(() => {
+          const vw = window.innerWidth
+          const vh = window.innerHeight
+          for (const el of Array.from(document.querySelectorAll<HTMLElement>('body *'))) {
+            const st = getComputedStyle(el)
+            if (st.position !== 'fixed') continue // never sticky: buy boxes are often sticky on desktop
+            const r = el.getBoundingClientRect()
+            const big = r.width * r.height > vw * vh * 0.25
+            const z = parseInt(st.zIndex || '0', 10)
+            const isHeader = r.top <= 1 && r.height < 160
+            // a floating add-to-cart bar is the main button on some phones (gymshark.com): put it back where it
+            // sits in the page (under the size picker), so it shows on the full-page shot and pins go on it
+            if (/add to (cart|bag|basket)|buy now|ajouter au panier|in winkelwagen|in den warenkorb/i.test(el.innerText || '') && r.height < 160) {
+              el.style.setProperty('position', 'static', 'important')
+              continue
+            }
+            void z
+            // floating widgets (chat, promo bubbles) in the lower half; full-width sticky add-to-cart bars stay
+            const floating = st.position === 'fixed' && !isHeader && r.top > vh * 0.45 && r.width < vw * 0.9
+            if ((big && !isHeader) || floating || (st.position === 'fixed' && z > 1000 && !isHeader && r.height < vh * 0.5 && r.top > vh * 0.5)) {
+              el.style.setProperty('display', 'none', 'important')
+            }
           }
-          void z
-          // floating widgets (chat, promo bubbles) in the lower half; full-width sticky add-to-cart bars stay
-          const floating = st.position === 'fixed' && !isHeader && r.top > vh * 0.45 && r.width < vw * 0.9
-          if ((big && !isHeader) || floating || (st.position === 'fixed' && z > 1000 && !isHeader && r.height < vh * 0.5 && r.top > vh * 0.5)) {
+          for (const el of [document.documentElement, document.body]) {
+            el.style.setProperty('overflow', 'visible', 'important')
+            el.style.setProperty('height', 'auto', 'important')
+            el.style.setProperty('position', 'static', 'important')
+          }
+        })
+        .catch(() => undefined)
+      await new Promise((r) => setTimeout(r, 300))
+
+      // backdrops that dim the whole page (cookie walls, modals) are often pseudo-elements or
+      // classed overlays rather than big fixed boxes: hide those too
+      await page
+        .addStyleTag({
+          content: `
+            html::before, html::after, body::before, body::after { display: none !important; }
+            html, body, main, #MainContent { filter: none !important; opacity: 1 !important; }
+          `,
+        })
+        .catch(() => undefined)
+      // cookie and popup layers by name, but never the page itself: some stores put a "cookie" class on
+      // <html> (deathwishcoffee.com: "csm-cookie-embed"), which once blanked the whole screenshot
+      await page
+        .evaluate(() => {
+          const SEL = '[aria-modal="true"], dialog[open], [class*="modal-backdrop" i], [class*="modal__overlay" i], [class*="popup-overlay" i], [id*="cookie" i], [class*="cookie" i], [id*="consent" i], [class*="consent" i], [id*="onetrust" i], [id*="didomi" i], [class*="klaviyo-form" i], [class*="needsclick" i][role="dialog"], [id*="usercentrics" i]'
+          const total = document.body ? document.body.querySelectorAll('*').length : 0
+          for (const el of Array.from(document.querySelectorAll<HTMLElement>(SEL))) {
+            if (el === document.documentElement || el === document.body || el.tagName === 'MAIN' || el.id === 'MainContent') continue
+            if (el.querySelector('main, #MainContent, h1') || el.querySelectorAll('*').length > Math.max(400, total * 0.3)) continue
             el.style.setProperty('display', 'none', 'important')
           }
-        }
-        for (const el of [document.documentElement, document.body]) {
-          el.style.setProperty('overflow', 'visible', 'important')
-          el.style.setProperty('height', 'auto', 'important')
-          el.style.setProperty('position', 'static', 'important')
-        }
-      })
-      .catch(() => undefined)
-    await new Promise((r) => setTimeout(r, 300))
-
-    // backdrops that dim the whole page (cookie walls, modals) are often pseudo-elements or
-    // classed overlays rather than big fixed boxes: hide those too
-    await page
-      .addStyleTag({
-        content: `
-          html::before, html::after, body::before, body::after { display: none !important; }
-          html, body, main, #MainContent { filter: none !important; opacity: 1 !important; }
-        `,
-      })
-      .catch(() => undefined)
-    // cookie and popup layers by name, but never the page itself: some stores put a "cookie" class on
-    // <html> (deathwishcoffee.com: "csm-cookie-embed"), which once blanked the whole screenshot
-    await page
-      .evaluate(() => {
-        const SEL = '[aria-modal="true"], dialog[open], [class*="modal-backdrop" i], [class*="modal__overlay" i], [class*="popup-overlay" i], [id*="cookie" i], [class*="cookie" i], [id*="consent" i], [class*="consent" i], [id*="onetrust" i], [id*="didomi" i], [class*="klaviyo-form" i], [class*="needsclick" i][role="dialog"], [id*="usercentrics" i]'
-        const total = document.body ? document.body.querySelectorAll('*').length : 0
-        for (const el of Array.from(document.querySelectorAll<HTMLElement>(SEL))) {
-          if (el === document.documentElement || el === document.body || el.tagName === 'MAIN' || el.id === 'MainContent') continue
-          if (el.querySelector('main, #MainContent, h1') || el.querySelectorAll('*').length > Math.max(400, total * 0.3)) continue
-          el.style.setProperty('display', 'none', 'important')
-        }
-      })
-      .catch(() => undefined)
-    await page
-      .evaluate(() => {
-        // anything fixed or absolute that covers most of the viewport with a see-through dark fill
-        for (const el of Array.from(document.querySelectorAll<HTMLElement>('body *'))) {
-          const st = getComputedStyle(el)
-          if (st.position !== 'fixed' && st.position !== 'absolute') continue
-          const r = el.getBoundingClientRect()
-          if (r.width < window.innerWidth * 0.8 || r.height < window.innerHeight * 0.6) continue
-          const bg = st.backgroundColor.match(/rgba?\(([^)]+)\)/)
-          const parts = bg ? bg[1].split(',').map((x) => parseFloat(x)) : []
-          const alpha = parts.length === 4 ? parts[3] : 1
-          const dark = parts.length >= 3 && parts[0] + parts[1] + parts[2] < 200
-          if (dark && alpha > 0 && alpha < 0.95 && !el.querySelector('img, h1, button')) el.style.setProperty('display', 'none', 'important')
-        }
-      })
-      .catch(() => undefined)
-
-    // Show the page as a shopper sees it after scrolling through it: scroll slowly so lazy sections
-    // and scroll-reveal animations fire, then freeze every animation in its finished state.
-    await page
-      .addStyleTag({
-        content: `*, *::before, *::after { animation-duration: 0s !important; animation-delay: 0s !important; transition: none !important; scroll-behavior: auto !important; }`,
-      })
-      .catch(() => undefined)
-    await page.evaluate(async (h: number) => {
-      for (let y = 0; y < h; y += 400) {
-        window.scrollTo(0, y)
-        await new Promise((r) => setTimeout(r, 180))
-      }
-      window.scrollTo(0, h)
-      await new Promise((r) => setTimeout(r, 400))
-    }, MAX_HEIGHT)
-    await page
-      .evaluate(() => {
-        // lazy images that are still empty: load them now
-        for (const img of Array.from(document.querySelectorAll<HTMLImageElement>('img'))) {
-          img.loading = 'eager'
-          const lazy = img.getAttribute('data-src') || img.getAttribute('data-lazy-src') || img.getAttribute('data-original')
-          if (lazy && (!img.currentSrc || img.currentSrc.startsWith('data:'))) img.src = lazy
-          const set = img.getAttribute('data-srcset')
-          if (set && !img.srcset) img.srcset = set
-        }
-        // scroll-reveal content still hidden or half faded (AOS, theme "animate" / "reveal" classes):
-        // show it in its final state. Only elements with page content, never empty overlays.
-        const reveal = /(^|[\s_-])(aos|animate|animated|animation|reveal|fade|appear|scroll-trigger|motion|wow|in-view|lazy)/i
-        for (const el of Array.from(document.querySelectorAll<HTMLElement>('body *'))) {
-          const st = getComputedStyle(el)
-          const op = Number(st.opacity)
-          if (op >= 1 && st.visibility !== 'hidden') continue
-          if (!reveal.test(el.className?.toString() || '') && !el.hasAttribute('data-aos') && !el.hasAttribute('data-cascade')) continue
-          if (!(el.innerText || '').trim() && !el.querySelector('img, video, svg')) continue
-          // never menus, drawers, pop-ups or anything floating: those are hidden on purpose
-          if (st.position === 'fixed' || st.position === 'absolute' || el.closest('header, nav, dialog, aside, [role="dialog"], [aria-modal], [aria-hidden="true"], [class*="drawer" i], [class*="modal" i], [class*="popup" i], [class*="menu" i], [class*="dropdown" i], [class*="tooltip" i]')) continue
-          el.style.setProperty('opacity', '1', 'important')
-          el.style.setProperty('visibility', 'visible', 'important')
-          el.style.setProperty('transform', 'none', 'important')
-          el.style.setProperty('clip-path', 'none', 'important')
-        }
-      })
-      .catch(() => undefined)
-    await toTop(page)
-    await new Promise((r) => setTimeout(r, 600))
-    // sticky bars that appear on scroll (add-to-cart bar, back-to-top) would be printed in the middle
-    // of a full-page shot: hide everything fixed except the header at the very top
-    await page
-      .evaluate(() => {
-        for (const el of Array.from(document.querySelectorAll<HTMLElement>('body *'))) {
-          const st = getComputedStyle(el)
-          // the screenshot is stitched from screen-sized shots down the page: sticky parts (header,
-          // gallery column, buy box) are laid out once, where they sit at the top, or they'd repeat
-          if (st.position === 'sticky') { el.style.setProperty('position', 'relative', 'important'); el.style.setProperty('top', 'auto', 'important'); continue }
-          if (st.position !== 'fixed') continue
-          const r = el.getBoundingClientRect()
-          if (r.top <= 1 && r.height < 200) { el.style.setProperty('position', 'absolute', 'important'); continue }
-          el.style.setProperty('display', 'none', 'important')
-        }
-      })
-      .catch(() => undefined)
-    await new Promise((r) => setTimeout(r, 300))
-
-    if (bottomOnly) {
-      await page.evaluate(async () => {
-        const end = () => Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)
-        for (let y = 0; y < end(); y += 600) {
-          window.scrollTo(0, y)
-          await new Promise((r) => setTimeout(r, 120))
-        }
-        window.scrollTo(0, end())
-        await new Promise((r) => setTimeout(r, 600))
-        window.scrollTo(0, 0)
-      })
-      const full = await page.evaluate(() => Math.max(document.documentElement.scrollHeight, document.body.scrollHeight))
-      const h = Math.min(1800, full)
-      const shot = await page.screenshot({ type: 'jpeg', quality: 80, clip: { x: 0, y: full - h, width: WIDTH, height: h }, captureBeyondViewport: true })
-      return NextResponse.json({ device, screenshot: `data:image/jpeg;base64,${Buffer.from(shot).toString('base64')}`, width: WIDTH, height: h, pins: [] })
-    }
-
-    // ?shot=tall (test): a window as tall as the page, no scrolling at all; the elements are measured
-    // on that same layout, so pins and picture match whatever the page does with its height
-    const tall = request.nextUrl.searchParams.get('shot') === 'tall'
-    if (tall) {
-      const fullH = await page.evaluate((m: number) => Math.min(m, Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)), MAX_HEIGHT).catch(() => D.height)
-      await page.setViewport({ width: WIDTH, height: Math.max(D.height, fullH), deviceScaleFactor: 1, isMobile: D.mobile, hasTouch: D.mobile })
-      await new Promise((r) => setTimeout(r, 900))
-      await toTop(page)
-    }
-    const { candidates, height } = await page.evaluate(
-      (maxH: number, maxN: number) => {
-        type Zone = 'buybox' | 'other-product' | 'page'
-        const out: { id: string; kind: string; zone: Zone; text: string; box: { x: number; y: number; w: number; h: number } }[] = []
-        const seen = new Set<Element>()
-        // Where the main product's buy box is, so findings about "the add-to-cart button" don't land on a
-        // "complete the look" card's button (skims.com: the real button reads "Select a size").
-        const OTHER = '[class*="recommend" i], [class*="related" i], [class*="upsell" i], [class*="complete-the-look" i], [class*="shop-the-look" i], [class*="styled" i], [class*="you-may" i], [class*="cross-sell" i], [class*="crosssell" i], [class*="product-card" i], [class*="productcard" i], [class*="card-product" i], [class*="product-grid" i], [class*="recently" i]'
-        const h1 = document.querySelector('h1')
-        const h1Box = h1?.getBoundingClientRect()
-        const near = (el: Element) => {
-          if (!h1Box) return 0
-          const r = el.getBoundingClientRect()
-          return Math.hypot(r.left - h1Box.left, r.top - h1Box.top)
-        }
-        const addRe = /add to (cart|bag|basket|order)|select (a )?size|buy now|order now|pre-?order|subscri(be|ption)|in den warenkorb|ajouter au panier|in winkelwagen|añadir/i
-        const forms = Array.from(document.querySelectorAll('form[action*="/cart/add"], form[class*="product-form" i], form[id*="product-form" i]'))
-          .filter((f) => !f.closest(OTHER) && f.getBoundingClientRect().height > 20)
-        const buttons = Array.from(document.querySelectorAll('button, [role="button"], input[type="submit"], a'))
-          .filter((b) => addRe.test(((b as HTMLElement).innerText || (b as HTMLInputElement).value || b.getAttribute('aria-label') || '').trim()) && !b.closest(OTHER) && !b.closest('header, nav, footer, [role="navigation"]') && b.getBoundingClientRect().width > 60)
-        const anchor = (forms.length ? forms : buttons).sort((a, b) => near(a) - near(b))[0] || null
-        // the buy box: the smallest block around the anchor that also holds the title, when that block stays a column
-        let buybox: Element | null = anchor
-        if (anchor && h1) {
-          let el: Element | null = anchor
-          while (el && el !== document.body) {
-            if (el.contains(h1)) {
-              const r = el.getBoundingClientRect()
-              if (r.height < 2600 && r.width < window.innerWidth * 0.75) buybox = el
-              break
-            }
-            el = el.parentElement
-          }
-        }
-        // no buy button found (unusual label): the widest column around the title that stays a column
-        if (!buybox && h1) {
-          let el: Element | null = h1.parentElement
-          while (el && el !== document.body) {
-            const r = el.getBoundingClientRect()
-            if (r.width >= window.innerWidth * 0.75 || r.height >= 2600) break
-            buybox = el
-            el = el.parentElement
-          }
-        }
-        const zoneOf = (el: Element): Zone => (buybox && buybox.contains(el) ? 'buybox' : el.closest(OTHER) ? 'other-product' : 'page')
-        const mainCta = anchor ? (anchor.matches('form') ? anchor.querySelector('[type="submit"], button[name="add"], button') : anchor) : null
-        const rule = (sel: string, kind: string) => ({ sel, kind })
-        const rules = [
-          rule('h1', 'title'),
-          rule('h2, h3', 'heading'),
-          rule('button, [role="button"], input[type="submit"], a[class*="btn"], a[class*="button"]', 'button'),
-          rule('[class*="price" i], [data-price]', 'price'),
-          rule('[class*="review" i], [class*="rating" i], [class*="star" i], [class*="yotpo" i], [class*="judge" i], [class*="okendo" i]', 'reviews'),
-          rule('[class*="badge" i], [class*="trust" i], [class*="guarantee" i], [class*="payment" i]', 'trust'),
-          rule('[class*="shipping" i], [class*="delivery" i], [class*="announcement" i]', 'shipping'),
-          rule('[class*="breadcrumb" i], nav[aria-label*="bread" i]', 'breadcrumb'),
-          rule('select, [class*="swatch" i], [class*="variant" i], fieldset, [class*="option" i]', 'variants'),
-          rule('[class*="tab" i], details, [class*="accordion" i], [class*="collapsible" i]', 'tabs'),
-          rule('[class*="gallery" i], [class*="media" i], [class*="slider" i]', 'gallery'),
-          rule('img, video', 'image'),
-          rule('header, nav', 'navigation'),
-          rule('[class*="upsell" i], [class*="recommend" i], [class*="related" i], [class*="bundle" i]', 'upsell'),
-          rule('[class*="description" i], [class*="benefit" i], [class*="feature" i], ul', 'content'),
-          rule('form, input[type="email"]', 'form'),
-        ]
-        for (const { sel, kind } of rules) {
-          for (const el of Array.from(document.querySelectorAll(sel))) {
-            if (out.length >= maxN * 2) break
-            if (seen.has(el)) continue
-            const r = el.getBoundingClientRect()
-            const y = r.top + window.scrollY
+        })
+        .catch(() => undefined)
+      await page
+        .evaluate(() => {
+          // anything fixed or absolute that covers most of the viewport with a see-through dark fill
+          for (const el of Array.from(document.querySelectorAll<HTMLElement>('body *'))) {
             const st = getComputedStyle(el)
-            if (r.width < 24 || r.height < 12 || y > maxH || r.width > window.innerWidth * 0.98 && r.height > 600) continue
-            if (st.visibility === 'hidden' || st.display === 'none' || Number(st.opacity) === 0) continue
-            if (kind === 'image' && (r.width < 120 || r.height < 120)) continue
-            seen.add(el)
-            const text = ((el as HTMLElement).innerText || el.getAttribute('alt') || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 60)
-            out.push({ id: `e${out.length + 1}`, kind: el === mainCta ? 'MAIN add-to-cart button' : kind, zone: zoneOf(el), text, box: { x: Math.round(r.left + window.scrollX), y: Math.round(y), w: Math.round(r.width), h: Math.round(r.height) } })
+            if (st.position !== 'fixed' && st.position !== 'absolute') continue
+            const r = el.getBoundingClientRect()
+            if (r.width < window.innerWidth * 0.8 || r.height < window.innerHeight * 0.6) continue
+            const bg = st.backgroundColor.match(/rgba?\(([^)]+)\)/)
+            const parts = bg ? bg[1].split(',').map((x) => parseFloat(x)) : []
+            const alpha = parts.length === 4 ? parts[3] : 1
+            const dark = parts.length >= 3 && parts[0] + parts[1] + parts[2] < 200
+            if (dark && alpha > 0 && alpha < 0.95 && !el.querySelector('img, h1, button')) el.style.setProperty('display', 'none', 'important')
           }
-        }
-        if (mainCta && !seen.has(mainCta)) {
-          const r = mainCta.getBoundingClientRect()
-          out.unshift({ id: 'e0', kind: 'MAIN add-to-cart button', zone: 'buybox', text: ((mainCta as HTMLElement).innerText || '').replace(/\s+/g, ' ').trim().slice(0, 60), box: { x: Math.round(r.left + window.scrollX), y: Math.round(r.top + window.scrollY), w: Math.round(r.width), h: Math.round(r.height) } })
-        }
-        // Named areas of the main product, so a finding lands on the whole zone it is about:
-        // the price (VAT, discount), the gallery (video, angles, photos), the size picker (fit advice)
-        const boxOf = (r: { left: number; top: number; width: number; height: number }) => ({ x: Math.round(r.left + window.scrollX), y: Math.round(r.top + window.scrollY), w: Math.round(r.width), h: Math.round(r.height) })
-        const visible = (el: Element) => {
-          const r = el.getBoundingClientRect()
-          const st = getComputedStyle(el)
-          return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none'
-        }
-        const scope = buybox || document.body
-        const textOf = (el: Element) => ((el as HTMLElement).innerText || '').replace(/\s+/g, ' ').trim()
-        // price: the first short money text in the buy box (class "price" first)
-        const money = /^(from\s+|vanaf\s+|à partir de\s+)?[€$£]?\s?\d[\d.,\s]*\s?(€|\$|£|eur|usd|gbp|kr|chf)?(\s*incl\.?.*)?$/i
-        const priceEl =
-          Array.from(scope.querySelectorAll('[class*="price" i], [data-price]')).find((el) => visible(el) && /\d/.test(textOf(el)) && textOf(el).length < 40 && !el.closest(OTHER)) ||
-          Array.from(scope.querySelectorAll('span, div, p, s, strong')).find((el) => visible(el) && el.children.length <= 2 && money.test(textOf(el)) && /[€$£]|eur|usd/i.test(textOf(el)) && !el.closest(OTHER)) ||
-          null
-        if (priceEl) out.unshift({ id: 'a1', kind: 'MAIN price', zone: 'buybox', text: textOf(priceEl).slice(0, 60), box: boxOf(priceEl.getBoundingClientRect()) })
-        // gallery: the biggest product image near the top, outside the buy box, grown to its gallery
-        // block (the largest ancestor that still leaves out the title and the buy box)
-        const imgs = Array.from(document.querySelectorAll('img, video'))
-          .filter((el) => visible(el) && !el.closest(OTHER) && !(buybox && buybox.contains(el)))
-          .map((el) => ({ el, r: el.getBoundingClientRect() }))
-          // level with the title: a full-width story image further down is not the gallery (drsquatch.com)
-          .filter(({ r }) => r.width >= 180 && r.height >= 180 && r.top + window.scrollY < (h1Box ? h1Box.top + window.scrollY + 600 : 1600))
-          .sort((a, b) => b.r.width * b.r.height - a.r.width * a.r.height)
-        if (imgs[0]) {
-          let g: Element = imgs[0].el
-          let p = g.parentElement
-          while (p && p !== document.body && !(h1 && p.contains(h1)) && !(buybox && p.contains(buybox)) && p.getBoundingClientRect().height < 2400) {
-            g = p
-            p = p.parentElement
-          }
-          out.unshift({ id: 'a2', kind: 'MAIN gallery (all product photos and videos)', zone: 'buybox', text: '', box: boxOf(g.getBoundingClientRect()) })
-        }
-        // size picker: the union of the size options in the buy box (3 or more)
-        const SIZE = /^(xxs|xs|s|m|l|xl|xxl|xxxl|[2-5]xl?|\d{1,2}(\.5)?|\d{2}\/\d{2}|one size|os)$/i
-        const sizes = Array.from(scope.querySelectorAll('button, label, li, a, option, [role="radio"], [role="option"]')).filter((el) => visible(el) && SIZE.test(textOf(el)) && !el.closest(OTHER))
-        if (sizes.length >= 3) {
-          const rs = sizes.map((el) => el.getBoundingClientRect())
-          const top = Math.min(...rs.map((r) => r.top))
-          const row = rs.filter((r) => r.top - top < 140)
-          const left = Math.min(...row.map((r) => r.left))
-          // a size row that scrolls sideways on a phone runs past the screen: keep the box on screen
-          const right = Math.min(window.innerWidth - 4, Math.max(...row.map((r) => r.right)))
-          const bottom = Math.max(...row.map((r) => r.bottom))
-          out.unshift({ id: 'a3', kind: 'MAIN size picker', zone: 'buybox', text: sizes.slice(0, 8).map(textOf).join(' '), box: boxOf({ left, top, width: right - left, height: bottom - top }) })
-        }
-        // the buy box's own lines about delivery, shipping and returns: findings about those topics land on
-        // the line itself (even when it is empty or wrong, like 'Get it by: --'), not on the main button
-        // delivery-date apps often draw inside a shadow root (AfterShip on drsquatch.com): read the host's shadow text
-        const lineText = (el: HTMLElement) => (el.shadowRoot ? Array.from(el.shadowRoot.children).filter((c) => !/^(STYLE|SCRIPT|LINK)$/.test(c.tagName)).map((c) => (c as HTMLElement).innerText || '').join(' ').replace(/\s+/g, ' ').trim() : textOf(el))
-        const topicLine = (re: RegExp) =>
-          Array.from(scope.querySelectorAll<HTMLElement>('p, div, span, li, small, a, button, [class*="delivery" i], [class*="shipping" i], aftership-aedd, *:not(:defined)'))
-            .concat(Array.from(scope.querySelectorAll<HTMLElement>('*')).filter((el) => !!el.shadowRoot))
-            .filter((el) => visible(el) && el.getBoundingClientRect().height > 0 && el.children.length <= 4 && !el.closest(OTHER) && re.test(lineText(el)) && lineText(el).length <= 140)
-            .sort((a, b) => lineText(a).length - lineText(b).length)[0] || null
-        const lines: [string, string, RegExp][] = [
-          ['a4', 'MAIN delivery line', /get it by|arriv|delivered|delivery|order (in|within|before|by)|ships (today|in|by|within)|bezorg|levering|livraison|lieferung|entrega/i],
-          ['a5', 'MAIN shipping line', /shipping|verzending|versand|envío|livraison (offerte|gratuite)/i],
-          ['a6', 'MAIN returns line', /return|retour|rückgabe|devolu|exchange|échange/i],
-        ]
-        for (const [id, kind, re] of buybox ? lines : []) {
-          const el = topicLine(re)
-          if (el) out.unshift({ id, kind, zone: 'buybox', text: lineText(el).slice(0, 60), box: boxOf(el.getBoundingClientRect()) })
-        }
-        const rank = { buybox: 0, page: 1, 'other-product': 2 } as const
-        const kept = out.map((c, i) => ({ c, i })).sort((a, b) => rank[a.c.zone] - rank[b.c.zone] || a.i - b.i).slice(0, maxN).map((x) => x.c)
-        return { candidates: kept, height: Math.min(maxH, Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)) }
-      },
-      MAX_HEIGHT,
-      MAX_ELEMENTS,
-    )
+        })
+        .catch(() => undefined)
 
-    await closeConsent(page)
-    await toTop(page)
-    if (withDebugEarly) debug.push(`before shot: ${JSON.stringify(await page.evaluate(() => ({ y: window.scrollY, se: document.scrollingElement?.tagName, seTop: document.scrollingElement?.scrollTop, html: getComputedStyle(document.documentElement).overflowY, body: getComputedStyle(document.body).overflowY, active: (document.activeElement as HTMLElement | null)?.tagName + '.' + String((document.activeElement as HTMLElement | null)?.className || '').slice(0, 40), firstTop: Math.round(document.querySelector('header, [class*="header" i]')?.getBoundingClientRect().top ?? -1), mainTop: Math.round(document.querySelector('main')?.getBoundingClientRect().top ?? -1), chain: (() => { const out: string[] = []; let el: Element | null = document.querySelector('main'); while (el) { const st = getComputedStyle(el); if (el.scrollTop || st.transform !== 'none' || st.position !== 'static' || st.overflowY !== 'visible') out.push(`${el.tagName}.${String(el.className).slice(0, 30)} st${el.scrollTop} ${st.position} ${st.overflowY} ${st.transform.slice(0, 40)}`); el = el.parentElement } return out })(), vv: [window.visualViewport?.offsetTop, window.visualViewport?.pageTop, window.visualViewport?.scale], scrolled: Array.from(document.querySelectorAll('*')).filter((e) => e.scrollTop > 50).map((e) => `${e.tagName}.${String(e.className).slice(0, 30)}#${e.id} ${e.scrollTop}/${e.scrollHeight}`).slice(0, 5) })).catch((e) => String(e)))}`)
-    const screenshot = tall
-      ? `data:image/jpeg;base64,${await page.screenshot({ type: 'jpeg', quality: D.mobile ? 70 : 72, encoding: 'base64', clip: { x: 0, y: 0, width: WIDTH, height }, captureBeyondViewport: false })}`
-      : await stitchedShot(page, WIDTH, height, D.height, D.mobile ? 70 : 72, withDebugEarly ? debug : undefined)
+      // Show the page as a shopper sees it after scrolling through it: scroll slowly so lazy sections
+      // and scroll-reveal animations fire, then freeze every animation in its finished state.
+      await page
+        .addStyleTag({
+          content: `*, *::before, *::after { animation-duration: 0s !important; animation-delay: 0s !important; transition: none !important; scroll-behavior: auto !important; }`,
+        })
+        .catch(() => undefined)
+      await page.evaluate(async (h: number) => {
+        for (let y = 0; y < h; y += 400) {
+          window.scrollTo(0, y)
+          await new Promise((r) => setTimeout(r, 180))
+        }
+        window.scrollTo(0, h)
+        await new Promise((r) => setTimeout(r, 400))
+      }, MAX_HEIGHT)
+      await page
+        .evaluate(() => {
+          // lazy images that are still empty: load them now
+          for (const img of Array.from(document.querySelectorAll<HTMLImageElement>('img'))) {
+            img.loading = 'eager'
+            const lazy = img.getAttribute('data-src') || img.getAttribute('data-lazy-src') || img.getAttribute('data-original')
+            if (lazy && (!img.currentSrc || img.currentSrc.startsWith('data:'))) img.src = lazy
+            const set = img.getAttribute('data-srcset')
+            if (set && !img.srcset) img.srcset = set
+          }
+          // scroll-reveal content still hidden or half faded (AOS, theme "animate" / "reveal" classes):
+          // show it in its final state. Only elements with page content, never empty overlays.
+          const reveal = /(^|[\s_-])(aos|animate|animated|animation|reveal|fade|appear|scroll-trigger|motion|wow|in-view|lazy)/i
+          for (const el of Array.from(document.querySelectorAll<HTMLElement>('body *'))) {
+            const st = getComputedStyle(el)
+            const op = Number(st.opacity)
+            if (op >= 1 && st.visibility !== 'hidden') continue
+            if (!reveal.test(el.className?.toString() || '') && !el.hasAttribute('data-aos') && !el.hasAttribute('data-cascade')) continue
+            if (!(el.innerText || '').trim() && !el.querySelector('img, video, svg')) continue
+            // never menus, drawers, pop-ups or anything floating: those are hidden on purpose
+            if (st.position === 'fixed' || st.position === 'absolute' || el.closest('header, nav, dialog, aside, [role="dialog"], [aria-modal], [aria-hidden="true"], [class*="drawer" i], [class*="modal" i], [class*="popup" i], [class*="menu" i], [class*="dropdown" i], [class*="tooltip" i]')) continue
+            el.style.setProperty('opacity', '1', 'important')
+            el.style.setProperty('visibility', 'visible', 'important')
+            el.style.setProperty('transform', 'none', 'important')
+            el.style.setProperty('clip-path', 'none', 'important')
+          }
+        })
+        .catch(() => undefined)
+      await toTop(page)
+      await new Promise((r) => setTimeout(r, 600))
+      // sticky bars that appear on scroll (add-to-cart bar, back-to-top) would be printed in the middle
+      // of a full-page shot: hide everything fixed except the header at the very top
+      await page
+        .evaluate(() => {
+          for (const el of Array.from(document.querySelectorAll<HTMLElement>('body *'))) {
+            const st = getComputedStyle(el)
+            // the screenshot is stitched from screen-sized shots down the page: sticky parts (header,
+            // gallery column, buy box) are laid out once, where they sit at the top, or they'd repeat
+            if (st.position === 'sticky') { el.style.setProperty('position', 'relative', 'important'); el.style.setProperty('top', 'auto', 'important'); continue }
+            if (st.position !== 'fixed') continue
+            const r = el.getBoundingClientRect()
+            if (r.top <= 1 && r.height < 200) { el.style.setProperty('position', 'absolute', 'important'); continue }
+            el.style.setProperty('display', 'none', 'important')
+          }
+        })
+        .catch(() => undefined)
+      await new Promise((r) => setTimeout(r, 300))
+
+      if (bottomOnly) {
+        await page.evaluate(async () => {
+          const end = () => Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)
+          for (let y = 0; y < end(); y += 600) {
+            window.scrollTo(0, y)
+            await new Promise((r) => setTimeout(r, 120))
+          }
+          window.scrollTo(0, end())
+          await new Promise((r) => setTimeout(r, 600))
+          window.scrollTo(0, 0)
+        })
+        const full = await page.evaluate(() => Math.max(document.documentElement.scrollHeight, document.body.scrollHeight))
+        const h = Math.min(1800, full)
+        const shot = await page.screenshot({ type: 'jpeg', quality: 80, clip: { x: 0, y: full - h, width: WIDTH, height: h }, captureBeyondViewport: true })
+        return NextResponse.json({ device, screenshot: `data:image/jpeg;base64,${Buffer.from(shot).toString('base64')}`, width: WIDTH, height: h, pins: [] })
+      }
+
+      // ?shot=tall (test): a window as tall as the page, no scrolling at all; the elements are measured
+      // on that same layout, so pins and picture match whatever the page does with its height
+      const tall = request.nextUrl.searchParams.get('shot') === 'tall'
+      if (tall) {
+        const fullH = await page.evaluate((m: number) => Math.min(m, Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)), MAX_HEIGHT).catch(() => D.height)
+        await page.setViewport({ width: WIDTH, height: Math.max(D.height, fullH), deviceScaleFactor: 1, isMobile: D.mobile, hasTouch: D.mobile })
+        await new Promise((r) => setTimeout(r, 900))
+        await toTop(page)
+      }
+      const { candidates, height } = await page.evaluate(
+        (maxH: number, maxN: number) => {
+          type Zone = 'buybox' | 'other-product' | 'page'
+          const out: { id: string; kind: string; zone: Zone; text: string; box: { x: number; y: number; w: number; h: number } }[] = []
+          const seen = new Set<Element>()
+          // Where the main product's buy box is, so findings about "the add-to-cart button" don't land on a
+          // "complete the look" card's button (skims.com: the real button reads "Select a size").
+          const OTHER = '[class*="recommend" i], [class*="related" i], [class*="upsell" i], [class*="complete-the-look" i], [class*="shop-the-look" i], [class*="styled" i], [class*="you-may" i], [class*="cross-sell" i], [class*="crosssell" i], [class*="product-card" i], [class*="productcard" i], [class*="card-product" i], [class*="product-grid" i], [class*="recently" i]'
+          const h1 = document.querySelector('h1')
+          const h1Box = h1?.getBoundingClientRect()
+          const near = (el: Element) => {
+            if (!h1Box) return 0
+            const r = el.getBoundingClientRect()
+            return Math.hypot(r.left - h1Box.left, r.top - h1Box.top)
+          }
+          const addRe = /add to (cart|bag|basket|order)|select (a )?size|buy now|order now|pre-?order|subscri(be|ption)|in den warenkorb|ajouter au panier|in winkelwagen|añadir/i
+          const forms = Array.from(document.querySelectorAll('form[action*="/cart/add"], form[class*="product-form" i], form[id*="product-form" i]'))
+            .filter((f) => !f.closest(OTHER) && f.getBoundingClientRect().height > 20)
+          const buttons = Array.from(document.querySelectorAll('button, [role="button"], input[type="submit"], a'))
+            .filter((b) => addRe.test(((b as HTMLElement).innerText || (b as HTMLInputElement).value || b.getAttribute('aria-label') || '').trim()) && !b.closest(OTHER) && !b.closest('header, nav, footer, [role="navigation"]') && b.getBoundingClientRect().width > 60)
+          const anchor = (forms.length ? forms : buttons).sort((a, b) => near(a) - near(b))[0] || null
+          // the buy box: the smallest block around the anchor that also holds the title, when that block stays a column
+          let buybox: Element | null = anchor
+          if (anchor && h1) {
+            let el: Element | null = anchor
+            while (el && el !== document.body) {
+              if (el.contains(h1)) {
+                const r = el.getBoundingClientRect()
+                if (r.height < 2600 && r.width < window.innerWidth * 0.75) buybox = el
+                break
+              }
+              el = el.parentElement
+            }
+          }
+          // no buy button found (unusual label): the widest column around the title that stays a column
+          if (!buybox && h1) {
+            let el: Element | null = h1.parentElement
+            while (el && el !== document.body) {
+              const r = el.getBoundingClientRect()
+              if (r.width >= window.innerWidth * 0.75 || r.height >= 2600) break
+              buybox = el
+              el = el.parentElement
+            }
+          }
+          const zoneOf = (el: Element): Zone => (buybox && buybox.contains(el) ? 'buybox' : el.closest(OTHER) ? 'other-product' : 'page')
+          const mainCta = anchor ? (anchor.matches('form') ? anchor.querySelector('[type="submit"], button[name="add"], button') : anchor) : null
+          const rule = (sel: string, kind: string) => ({ sel, kind })
+          const rules = [
+            rule('h1', 'title'),
+            rule('h2, h3', 'heading'),
+            rule('button, [role="button"], input[type="submit"], a[class*="btn"], a[class*="button"]', 'button'),
+            rule('[class*="price" i], [data-price]', 'price'),
+            rule('[class*="review" i], [class*="rating" i], [class*="star" i], [class*="yotpo" i], [class*="judge" i], [class*="okendo" i]', 'reviews'),
+            rule('[class*="badge" i], [class*="trust" i], [class*="guarantee" i], [class*="payment" i]', 'trust'),
+            rule('[class*="shipping" i], [class*="delivery" i], [class*="announcement" i]', 'shipping'),
+            rule('[class*="breadcrumb" i], nav[aria-label*="bread" i]', 'breadcrumb'),
+            rule('select, [class*="swatch" i], [class*="variant" i], fieldset, [class*="option" i]', 'variants'),
+            rule('[class*="tab" i], details, [class*="accordion" i], [class*="collapsible" i]', 'tabs'),
+            rule('[class*="gallery" i], [class*="media" i], [class*="slider" i]', 'gallery'),
+            rule('img, video', 'image'),
+            rule('header, nav', 'navigation'),
+            rule('[class*="upsell" i], [class*="recommend" i], [class*="related" i], [class*="bundle" i]', 'upsell'),
+            rule('[class*="description" i], [class*="benefit" i], [class*="feature" i], ul', 'content'),
+            rule('form, input[type="email"]', 'form'),
+          ]
+          for (const { sel, kind } of rules) {
+            for (const el of Array.from(document.querySelectorAll(sel))) {
+              if (out.length >= maxN * 2) break
+              if (seen.has(el)) continue
+              const r = el.getBoundingClientRect()
+              const y = r.top + window.scrollY
+              const st = getComputedStyle(el)
+              if (r.width < 24 || r.height < 12 || y > maxH || r.width > window.innerWidth * 0.98 && r.height > 600) continue
+              if (st.visibility === 'hidden' || st.display === 'none' || Number(st.opacity) === 0) continue
+              if (kind === 'image' && (r.width < 120 || r.height < 120)) continue
+              seen.add(el)
+              const text = ((el as HTMLElement).innerText || el.getAttribute('alt') || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 60)
+              out.push({ id: `e${out.length + 1}`, kind: el === mainCta ? 'MAIN add-to-cart button' : kind, zone: zoneOf(el), text, box: { x: Math.round(r.left + window.scrollX), y: Math.round(y), w: Math.round(r.width), h: Math.round(r.height) } })
+            }
+          }
+          if (mainCta && !seen.has(mainCta)) {
+            const r = mainCta.getBoundingClientRect()
+            out.unshift({ id: 'e0', kind: 'MAIN add-to-cart button', zone: 'buybox', text: ((mainCta as HTMLElement).innerText || '').replace(/\s+/g, ' ').trim().slice(0, 60), box: { x: Math.round(r.left + window.scrollX), y: Math.round(r.top + window.scrollY), w: Math.round(r.width), h: Math.round(r.height) } })
+          }
+          // Named areas of the main product, so a finding lands on the whole zone it is about:
+          // the price (VAT, discount), the gallery (video, angles, photos), the size picker (fit advice)
+          const boxOf = (r: { left: number; top: number; width: number; height: number }) => ({ x: Math.round(r.left + window.scrollX), y: Math.round(r.top + window.scrollY), w: Math.round(r.width), h: Math.round(r.height) })
+          const visible = (el: Element) => {
+            const r = el.getBoundingClientRect()
+            const st = getComputedStyle(el)
+            return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none'
+          }
+          const scope = buybox || document.body
+          const textOf = (el: Element) => ((el as HTMLElement).innerText || '').replace(/\s+/g, ' ').trim()
+          // price: the first short money text in the buy box (class "price" first)
+          const money = /^(from\s+|vanaf\s+|à partir de\s+)?[€$£]?\s?\d[\d.,\s]*\s?(€|\$|£|eur|usd|gbp|kr|chf)?(\s*incl\.?.*)?$/i
+          const priceEl =
+            Array.from(scope.querySelectorAll('[class*="price" i], [data-price]')).find((el) => visible(el) && /\d/.test(textOf(el)) && textOf(el).length < 40 && !el.closest(OTHER)) ||
+            Array.from(scope.querySelectorAll('span, div, p, s, strong')).find((el) => visible(el) && el.children.length <= 2 && money.test(textOf(el)) && /[€$£]|eur|usd/i.test(textOf(el)) && !el.closest(OTHER)) ||
+            null
+          if (priceEl) out.unshift({ id: 'a1', kind: 'MAIN price', zone: 'buybox', text: textOf(priceEl).slice(0, 60), box: boxOf(priceEl.getBoundingClientRect()) })
+          // gallery: the biggest product image near the top, outside the buy box, grown to its gallery
+          // block (the largest ancestor that still leaves out the title and the buy box)
+          const imgs = Array.from(document.querySelectorAll('img, video'))
+            .filter((el) => visible(el) && !el.closest(OTHER) && !(buybox && buybox.contains(el)))
+            .map((el) => ({ el, r: el.getBoundingClientRect() }))
+            // level with the title: a full-width story image further down is not the gallery (drsquatch.com)
+            .filter(({ r }) => r.width >= 180 && r.height >= 180 && r.top + window.scrollY < (h1Box ? h1Box.top + window.scrollY + 600 : 1600))
+            .sort((a, b) => b.r.width * b.r.height - a.r.width * a.r.height)
+          if (imgs[0]) {
+            let g: Element = imgs[0].el
+            let p = g.parentElement
+            while (p && p !== document.body && !(h1 && p.contains(h1)) && !(buybox && p.contains(buybox)) && p.getBoundingClientRect().height < 2400) {
+              g = p
+              p = p.parentElement
+            }
+            out.unshift({ id: 'a2', kind: 'MAIN gallery (all product photos and videos)', zone: 'buybox', text: '', box: boxOf(g.getBoundingClientRect()) })
+          }
+          // size picker: the union of the size options in the buy box (3 or more)
+          const SIZE = /^(xxs|xs|s|m|l|xl|xxl|xxxl|[2-5]xl?|\d{1,2}(\.5)?|\d{2}\/\d{2}|one size|os)$/i
+          const sizes = Array.from(scope.querySelectorAll('button, label, li, a, option, [role="radio"], [role="option"]')).filter((el) => visible(el) && SIZE.test(textOf(el)) && !el.closest(OTHER))
+          if (sizes.length >= 3) {
+            const rs = sizes.map((el) => el.getBoundingClientRect())
+            const top = Math.min(...rs.map((r) => r.top))
+            const row = rs.filter((r) => r.top - top < 140)
+            const left = Math.min(...row.map((r) => r.left))
+            // a size row that scrolls sideways on a phone runs past the screen: keep the box on screen
+            const right = Math.min(window.innerWidth - 4, Math.max(...row.map((r) => r.right)))
+            const bottom = Math.max(...row.map((r) => r.bottom))
+            out.unshift({ id: 'a3', kind: 'MAIN size picker', zone: 'buybox', text: sizes.slice(0, 8).map(textOf).join(' '), box: boxOf({ left, top, width: right - left, height: bottom - top }) })
+          }
+          // the buy box's own lines about delivery, shipping and returns: findings about those topics land on
+          // the line itself (even when it is empty or wrong, like 'Get it by: --'), not on the main button
+          // delivery-date apps often draw inside a shadow root (AfterShip on drsquatch.com): read the host's shadow text
+          const lineText = (el: HTMLElement) => (el.shadowRoot ? Array.from(el.shadowRoot.children).filter((c) => !/^(STYLE|SCRIPT|LINK)$/.test(c.tagName)).map((c) => (c as HTMLElement).innerText || '').join(' ').replace(/\s+/g, ' ').trim() : textOf(el))
+          const topicLine = (re: RegExp) =>
+            Array.from(scope.querySelectorAll<HTMLElement>('p, div, span, li, small, a, button, [class*="delivery" i], [class*="shipping" i], aftership-aedd, *:not(:defined)'))
+              .concat(Array.from(scope.querySelectorAll<HTMLElement>('*')).filter((el) => !!el.shadowRoot))
+              .filter((el) => visible(el) && el.getBoundingClientRect().height > 0 && el.children.length <= 4 && !el.closest(OTHER) && re.test(lineText(el)) && lineText(el).length <= 140)
+              .sort((a, b) => lineText(a).length - lineText(b).length)[0] || null
+          const lines: [string, string, RegExp][] = [
+            ['a4', 'MAIN delivery line', /get it by|arriv|delivered|delivery|order (in|within|before|by)|ships (today|in|by|within)|bezorg|levering|livraison|lieferung|entrega/i],
+            ['a5', 'MAIN shipping line', /shipping|verzending|versand|envío|livraison (offerte|gratuite)/i],
+            ['a6', 'MAIN returns line', /return|retour|rückgabe|devolu|exchange|échange/i],
+          ]
+          for (const [id, kind, re] of buybox ? lines : []) {
+            const el = topicLine(re)
+            if (el) out.unshift({ id, kind, zone: 'buybox', text: lineText(el).slice(0, 60), box: boxOf(el.getBoundingClientRect()) })
+          }
+          const rank = { buybox: 0, page: 1, 'other-product': 2 } as const
+          const kept = out.map((c, i) => ({ c, i })).sort((a, b) => rank[a.c.zone] - rank[b.c.zone] || a.i - b.i).slice(0, maxN).map((x) => x.c)
+          return { candidates: kept, height: Math.min(maxH, Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)) }
+        },
+        MAX_HEIGHT,
+        MAX_ELEMENTS,
+      )
+
+      await closeConsent(page)
+      await toTop(page)
+      if (withDebugEarly) debug.push(`before shot: ${JSON.stringify(await page.evaluate(() => ({ y: window.scrollY, se: document.scrollingElement?.tagName, seTop: document.scrollingElement?.scrollTop, html: getComputedStyle(document.documentElement).overflowY, body: getComputedStyle(document.body).overflowY, active: (document.activeElement as HTMLElement | null)?.tagName + '.' + String((document.activeElement as HTMLElement | null)?.className || '').slice(0, 40), firstTop: Math.round(document.querySelector('header, [class*="header" i]')?.getBoundingClientRect().top ?? -1), mainTop: Math.round(document.querySelector('main')?.getBoundingClientRect().top ?? -1), chain: (() => { const out: string[] = []; let el: Element | null = document.querySelector('main'); while (el) { const st = getComputedStyle(el); if (el.scrollTop || st.transform !== 'none' || st.position !== 'static' || st.overflowY !== 'visible') out.push(`${el.tagName}.${String(el.className).slice(0, 30)} st${el.scrollTop} ${st.position} ${st.overflowY} ${st.transform.slice(0, 40)}`); el = el.parentElement } return out })(), vv: [window.visualViewport?.offsetTop, window.visualViewport?.pageTop, window.visualViewport?.scale], scrolled: Array.from(document.querySelectorAll('*')).filter((e) => e.scrollTop > 50).map((e) => `${e.tagName}.${String(e.className).slice(0, 30)}#${e.id} ${e.scrollTop}/${e.scrollHeight}`).slice(0, 5) })).catch((e) => String(e)))}`)
+      const screenshot = tall
+        ? `data:image/jpeg;base64,${await page.screenshot({ type: 'jpeg', quality: D.mobile ? 70 : 72, encoding: 'base64', clip: { x: 0, y: 0, width: WIDTH, height }, captureBeyondViewport: false })}`
+        : await stitchedShot(page, WIDTH, height, D.height, D.mobile ? 70 : 72, withDebugEarly ? debug : undefined)
+      return { screenshot, height, candidates }
+    }
+    // the store reloads or swaps its frame while we work on it (loopearplugs.com from a US server, after
+    // the market switch or the consent click: "Attempted to use detached Frame"), which failed the whole
+    // pinning: once more in a fresh tab, where the store's cookies are now set (ticket 11)
+    const shot = await shoot().catch(async (e: unknown) => {
+      if (!isPageResetError(e)) throw e
+      debug.push(`page reset (${e instanceof Error ? e.message.slice(0, 80) : String(e)}): again in a fresh tab`)
+      console.warn('[locate] page reset, retrying in a fresh tab:', e instanceof Error ? e.message : e)
+      await Promise.all(tabs.splice(0).map((t) => t.close().catch(() => undefined)))
+      return shoot()
+    })
+    if (shot instanceof Response) return shot
+    const { screenshot, height, candidates } = shot
 
     debug.push(`${candidates.length} elements`)
     const pins = await matchFindings(findings, candidates as Candidate[], screenshot, debug, device)
