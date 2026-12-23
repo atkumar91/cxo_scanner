@@ -4026,7 +4026,8 @@ async function cartTest(page: Page): Promise<{ note: string; tile?: Tile }> {
   const note = added.none ?? addNote({ ...added, quantity })
   if (!note.startsWith('one item')) return { note }
   await page.reload({ waitUntil: 'domcontentloaded', timeout: 20000 }).catch(() => {})
-  await new Promise((r) => setTimeout(r, 2500))
+  // no fixed wait here: the badge search below already waits up to 6 s for a header that fills in late
+  // (a 2.5 s pause before it made the cart step 11 to 16 s on hang-eleven.com and coldcultureworldwide.com, ticket 11)
   await cleanPage(page)
   await page.evaluate(() => window.scrollTo(0, 0)).catch(() => {})
   const badge = await page
@@ -5480,7 +5481,9 @@ export async function switchToHome(page: Page, home: { country: string; currency
       f.submit()
     }, home.country, back).catch(() => {}),
   ])
-  await page.waitForNetworkIdle({ idleTime: 800, timeout: 7000 }).catch(() => {})
+  // the page already loaded and settled once before the switch, and the scroll that follows waits for late
+  // content: 3 s at most here. Stores that never go quiet spent the full 7 s (hang-eleven.com: switch 10.5 s, ticket 11)
+  await page.waitForNetworkIdle({ idleTime: 800, timeout: 3000 }).catch(() => {})
   const now = await page.evaluate(() => (window as unknown as { Shopify?: { country?: string } }).Shopify?.country || '').catch(() => '')
   console.log(`[capture] country ${shown} → ${now || '?'} (home ${home.country})`)
   return now === home.country

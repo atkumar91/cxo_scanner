@@ -3,7 +3,6 @@
 Ticket: "11 | Testing" (ClickUp, subtask of "SCANNER | Start here"). Louis ran 8 stores on production after the
 22 Dec push and listed what went wrong.
 Date: 2026-12-23. Branch: `staging` (Louis merges to `main`).
-Cost of the work below: $0 until the re-test step (section 5), which needs approval (OpenRouter, maybe Browserbase).
 
 ## 1. Why
 
@@ -21,34 +20,33 @@ Cost of the work below: $0 until the re-test step (section 5), which needs appro
 Goal: every store above gives a finished scan, and the results page shows the whole product page on desktop and
 on mobile (or no picture, never a wrong one).
 
-## 2. Status on 23 Dec
+## 2. Status (23 Dec)
 
-| # | Problem | Status | Commit |
-| --- | --- | --- | --- |
-| 1a | Homepage URL → no scan (Oodie) | Fix on staging, not re-tested | `968137d` resolver skips template placeholders |
-| 1b | Announcement-bar fail (Oodie) | Open: question for Louis, see section 6 | — |
-| 2a | Mobile menu over the add-to-cart button (Hang Eleven) | Fix on staging, not re-tested | `d0ecc2e` closed mobile menus stay closed |
-| 2b | Slow page load (Hang Eleven) | Open | — |
-| 7 | Scan never finishes (Scuffers) | Likely fix on staging, not re-tested | `afbf3cb` browser crash recovery |
-| 6a | Desktop picture not scrollable (Loop) | Open: first fix `5ff6dfe` was reverted in `0baaad3` | — |
-| 6b | Mobile picture = desktop page (Loop) | Open: same reverted commit | — |
-| 8a | Desktop picture = first screen only (Cold Culture) | Cause found, fix in progress (section 3.1) | — |
-| 8b | Results slow to appear (Cold Culture) | Open | — |
+Numbering follows the update sent to Louis.
+
+| # | Point | Status | Commit | Tested |
+| --- | --- | --- | --- | --- |
+| 1 | The Oodie homepage scan | ✅ Done | `968137d` resolver skips template placeholders | Local resolver: homepage → product page in 2.3 s |
+| 2 | The Oodie announcement bar | ✅ Done, no code fix: the theme hides the bar on mobile product pages. Open: Louis to decide on the Airtable text ("Hidden on mobile product pages") | — | Checked on the production result |
+| 3 | Hang Eleven mobile menu bug | ✅ Done | `d0ecc2e` closed mobile menus stay closed | Local capture (menu closed, ADD TO BAG visible) and staging scan `355cb927-f877-4cea-a1d8-e40107e955c5` |
+| 4 | Scuffers scan not finishing | ✅ Done | `afbf3cb` crash recovery, `7d6a471` bot-check retry | Staging scan, live in Chrome (section 7) |
+| 5 | Cold Culture desktop picture | ✅ Done | `7d6a471` bot-check retry in `/api/locate` | Staging scan, live in Chrome (section 7) |
+| 6 | Hang Eleven slow loading | 🟡 Fix written, not on staging yet (section 3.3) | uncommitted | Local capture: cart step 6.1 → 3.6 s |
+| 7 | Cold Culture slow results | 🟡 Fix written, not on staging yet (section 3.3) | uncommitted | Local capture: cart step 13.5 → 10.2 s |
+| 8 | Loop Earplugs desktop and mobile pictures | ⏸ On hold | first fix `5ff6dfe` reverted in `0baaad3` | — |
 
 Nothing is on production yet: `main` has none of the Ticket 11 commits.
 
 ## 3. Changes
 
-### 3.1 Full-page picture blocked by a bot check (8a) — `app/api/locate/route.ts`
+### 3.1 Bot check on stores that catch a disguised headless browser (points 4, 5) — done, `7d6a471`
 
-How the results page gets its pictures: `/api/locate` opens the product page again, takes a full-page picture
-and pins the findings on it. When that call fails or is still loading, `app/results/page.tsx` (line ~355) shows
-the scan's first-screen preview instead, which cannot be scrolled.
+Found on 23 Dec (local runs, $0): Cold Culture, Scuffers and Hang Eleven show "Quick security check / Verify you
+are human" to our browser. In `/api/locate` (the full-page picture on the results page) it gave a 900 px picture
+of the check with 2 elements, so the results page fell back to the first-screen preview. In the scan's capture
+the page check stopped with "blocked".
 
-Found on 23 Dec (local run, dummy OpenRouter key, $0): on Cold Culture `/api/locate` gets
-"Quick security check / Verify you are human". It measures a 900 px page with 2 elements.
-
-What triggers the check, tested one setting at a time on the same product page:
+What triggers the check, tested one setting at a time on the same Cold Culture product page:
 
 | Browser setup | Result |
 | --- | --- |
@@ -56,59 +54,82 @@ What triggers the check, tested one setting at a time on the same product page:
 | Extra launch flags, or `Accept-Language` header | Real page |
 | `setUserAgent` Chrome 120 Windows (what `/api/locate` uses) | Bot check |
 | `setUserAgent` Chrome 126 Mac (what the scan uses) | Bot check |
-| `setUserAgent` with the browser's real version (Chrome 146) | Bot check |
+| `setUserAgent` with the browser's real version (Chrome 146), with or without matching `userAgentMetadata` | Bot check |
+| Phone: iPhone user agent | Real page |
 
-So any user-agent override is caught, likely because the browser's client hints (`sec-ch-ua`) no longer match.
+Waiting does not clear the check (still there after ~28 s).
 
-Planned change:
-- Desktop: no `setUserAgent` (or set it with matching `userAgentMetadata`). Mobile keeps its phone user agent;
-  check whether it is caught too.
-- Bot check still there after loading: wait up to 12 s for it to clear, load once more, then answer
-  `502 { reason: 'bot-wall' }`. Never pin findings on a bot check. (Already written, uncommitted.)
-- `walled()` in `lib/scanV2/capture.ts` is exported so the route reuses the scan's own bot-check test.
+Change, only when the check shows (stores that open today keep their user agent):
+- `lib/scanV2/capture.ts`: desktop page walled → `setUserAgent(browser.userAgent())`, load once more
+  (`stageMs['open.botRetry']`, counted in `desktopOpen`). Then the usual page check.
+- `app/api/locate/route.ts`: same retry; still walled → `502 { reason: 'bot-wall' }`. Findings are never pinned on
+  a bot check.
+- `walled()` in `lib/scanV2/capture.ts` is exported so both use the same test.
 
-To check: the scan itself uses a Mac Chrome 126 user agent and got through on Cold Culture in production. Find out
-why (other headers, Vercel IP, Browserbase) before changing the scan's user agent. This spec does not change the scan.
+Cost of the retry: 8.5-10 s on a walled store (one more page load).
 
-### 3.2 Loop Earplugs pictures (6a, 6b) — `app/api/locate/route.ts`, `app/results/page.tsx`
+### 3.2 Loop Earplugs pictures (point 8) — on hold
 
-The reverted commit had two parts:
-- Locate: retry in a fresh tab when the store reloads mid-work ("Attempted to use detached Frame").
-- Results page: a mobile preview equal to the desktop picture is dropped (no picture beats a wrong one).
+The reverted commit had two parts: locate retries in a fresh tab when the store reloads mid-work ("Attempted to
+use detached Frame"), and the results page drops a mobile preview equal to the desktop picture. On hold.
 
-Next step: find out why it was reverted (ask the author / Louis), then bring back the parts that are safe, one
-commit each. Check first whether 3.1 already fixes Loop (same symptom: locate failing → preview fallback).
+### 3.3 Slow results (points 6, 7) — fix written, not on staging yet
 
-### 3.3 Slow results (2b, 8b)
+Production step timings (`scan_jobs.answers`, read by the user in Supabase, 23 Dec):
 
-Not investigated yet. First measure where the time goes on Hang Eleven and Cold Culture: scan capture time vs
-`/api/locate` time (Cold Culture's page never reaches network idle; `/api/locate` took ~28 s with the bot check).
-No change until the numbers are in this spec.
+| Step | Hang Eleven, 22 Dec | Cold Culture, 22 Dec |
+| --- | --- | --- |
+| Whole scan | 89.6 s | 64.6 s |
+| Capture | 56.7 s | 43.8 s |
+| AI judge | 23.1 s | 19.3 s |
+| First page load (`open.first`) | 10.7 s | 8.8 s |
+| Country switch (`open.switch`) | 10.5 s | — |
+| Add to cart (`desktopCart`) | 10.9 s | 15.8 s |
+| Phone visit (`mobileAndRest`) | 12.4 s | 4.4 s |
 
-### 3.4 Scuffers (7)
+Both scans were inside the expected 1-2 minutes. Louis's wait also included the results page's full-page pictures,
+which on Cold Culture hit the bot check (fixed in 3.1). Staging test scans take 4 min or more (236 s and 264 s):
+they judge Live and Draft checkpoints and run the Browserbase checkout, which customer scans do not.
 
-`afbf3cb` adds browser crash recovery. Verify with a capture-only lab run before the paid re-test.
+Changes in `lib/scanV2/capture.ts` (waiting time only, no step removed):
+- `cartTest`: no fixed 2.5 s pause after the reload; the cart-count search after it still waits up to 6 s.
+- `switchToHome`: network-quiet wait after the country switch capped at 3 s (was 7 s). The page already loaded and
+  settled once; the scroll that follows waits for late content.
+
+Local capture, before → after: cart step 6.1 → 3.6 s on Hang Eleven (cart count still found), 13.5 → 10.2 s on
+Cold Culture. The country switch does not happen from a local run: to measure on staging.
 
 ## 4. Tests
 
-- `npx tsc --noEmit` clean.
-- All existing tests pass (`tests/*.test.mjs`).
-- Local `/api/locate?debug=1` with a dummy OpenRouter key ($0): Cold Culture desktop height > 900 px and more than
-  2 elements; same for The Oodie, Cuyana, Loop Earplugs (no regression).
-- Capture-only lab run on staging (`?browserbase=0`, no AI) for Scuffers and Hang Eleven.
+| Test | Status |
+| --- | --- |
+| `npx tsc --noEmit` | ✅ Clean |
+| Existing tests (`tests/*.test.mjs`) | ⏳ Not run yet |
+| Local `/api/locate?debug=1`, dummy OpenRouter key ($0), Cold Culture | ✅ Desktop 5200 px / 140 elements (was 900 px / 2); mobile 2860 px |
+| Local lab capture (`?browserbase=0`, no AI): Scuffers, Hang Eleven, Cold Culture | ✅ All finish in 36-39 s (were "blocked") |
+| Local `/api/locate` on The Oodie, Cuyana (no regression) | ⏳ Not run yet |
 
-## 5. Re-test on staging (needs approval)
+## 5. Re-test on staging
 
-Visible scans on the staging scan page, two at a time: The Oodie, Hang Eleven, Scuffers, Loop Earplugs,
-Cold Culture. Each scan and each results page spends OpenRouter credit; checkout may use Browserbase.
-Results go in section 7 and in the ClickUp ticket.
+Done 23 Dec for points 4 and 5: visible scans on the staging scan page, one at a time, test email
+`info+t11@cxo.studio` (approved: OpenRouter + 1 Browserbase checkout session per scan).
 
 ## 6. Questions for Louis
 
-1. Announcement bar (1b): should a store with no announcement bar fail that checkpoint, or answer "not relevant"?
-2. Why was `5ff6dfe` reverted?
-3. Ok to ship 3.1 for the results page only, before the scan's user agent is looked at?
+1. Announcement bar (point 2): change the result text to "Hidden on mobile product pages" in Airtable?
+2. Why was `5ff6dfe` reverted? (point 8, on hold)
 
 ## 7. Results
 
-To fill in after section 5.
+Staging, 23 Dec, commit `7d6a471`:
+
+| Point | Store / page | Scan | Full-page pictures (results page) | Result |
+| --- | --- | --- | --- | --- |
+| 4 | scuffers.com (homepage, given as is to `/scan/run`) | Finished in ~1.5 min, score 59, 27/83 failed | Desktop 4554 px, 17 pins; mobile 5316 px, 15 pins | `d236a95a-b104-431d-b205-ae22604f48dc` |
+| 5 | coldcultureworldwide.com/products/astro-hoodie (the resolver's pick) | Finished in ~3 min, score 62, 64/226 failed | Desktop 4402 px, 12 pins, scrolls to the footer; mobile 2878 px, 14 pins | `db8a52d8-08c2-4fa4-bf4a-0cddc55bbb30` |
+
+Lab ids: `20f41c9b-8bcb-4282-b400-c304ba22516c` (Scuffers), `dc51b4a5-469f-4fa8-92ba-0af40103346d` (Cold Culture).
+Exact OpenRouter cost: shown in the lab (needs the key); estimate ~$0.30 (83 checkpoints) and ~$0.60-0.90 (226).
+
+Note: `/scan/run` with a homepage URL scans the homepage; the product-page pick runs in the `/start` form flow.
+Louis's exact path (homepage in the form) is covered by his production retest after the merge.
