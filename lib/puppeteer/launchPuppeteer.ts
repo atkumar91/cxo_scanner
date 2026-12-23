@@ -3,9 +3,6 @@ import chromium from '@sparticuz/chromium'
 
 export type LaunchedBrowser = Awaited<ReturnType<typeof puppeteerCore.launch>>
 
-/** Added to the serverless browser's flags (see the Vercel launch below). */
-export const SERVERLESS_EXTRA_ARGS = ['--autoplay-policy=user-gesture-required', '--disable-dev-shm-usage']
-
 /**
  * Launch Chromium for Next.js API routes.
  * - **Vercel:** `@sparticuz/chromium` (serverless has no bundled Chrome).
@@ -39,11 +36,7 @@ export async function launchPuppeteerBrowser(options?: {
       // Sparticuz-recommended args for AWS/Vercel serverless, without --single-process: in one process,
       // opening a private window (createBrowserContext: add-to-cart feedback, zoom, search, filters, cookie
       // banner) fails with "Target.createTarget: Target closed" and takes the whole browser down
-      // Ticket 11 (loopearplugs.com): the browser itself crashed a few seconds into the page ("Connection
-      // closed", "detached Frame") in the scan, the preview and the pinning, on Vercel only, well under the
-      // memory limit. Shared memory goes to /tmp (/dev/shm is tiny on serverless machines, a known cause of
-      // such crashes), and videos never start playing (a screenshot shows the poster frame).
-      args: [...chromium.args.filter((a) => a !== '--single-process'), windowSizeArg, '--disable-web-security', ...SERVERLESS_EXTRA_ARGS],
+      args: [...chromium.args.filter((a) => a !== '--single-process'), windowSizeArg, '--disable-web-security'],
     })
   }
 
