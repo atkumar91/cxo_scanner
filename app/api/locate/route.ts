@@ -56,16 +56,26 @@ export async function POST(request: NextRequest) {
   let url = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`
 
   let browser: Awaited<ReturnType<typeof launchPuppeteerBrowser>> | null = null
+  let closing = false // our own close at the end is no crash
   try {
-    browser = await launchPuppeteerBrowser({ windowSizeArg: `--window-size=${WIDTH},${D.height}` })
+    const t0 = Date.now()
+    // a browser that dies says so in the logs, with when: "Connection closed" alone told us nothing (ticket 11)
+    const launch = async () => {
+      const br = await launchPuppeteerBrowser({ windowSizeArg: `--window-size=${WIDTH},${D.height}` })
+      br.on('disconnected', () => { if (!closing) console.warn(`[locate] browser gone after ${Date.now() - t0} ms (${device} ${url})`) })
+      return br
+    }
+    browser = await launch()
     const debug: string[] = []
     const withDebugEarly = request.nextUrl.searchParams.get('debug') === '1'
-    const b = browser
+    let b = browser
     const tabs: Page[] = []
     // everything on the page, in one tab: open it as the scan does, clean it, list the elements, shoot it
     const shoot = async () => {
       const page = await b.newPage()
       tabs.push(page)
+      // the page's own process crashing ("Page crashed!") is logged too: it tells a renderer crash from the browser's
+      page.on('error', (e) => console.warn(`[locate] page crashed after ${Date.now() - t0} ms (${device} ${url}): ${e.message}`))
       await page.setViewport({ width: WIDTH, height: D.height, deviceScaleFactor: 1, isMobile: D.mobile, hasTouch: D.mobile })
       await page.setUserAgent(D.mobile ? MOBILE_UA : DESKTOP_UA)
       // load it exactly as the scan does (language header, heavy third-party scripts blocked, delayed
@@ -426,14 +436,24 @@ export async function POST(request: NextRequest) {
         : await stitchedShot(page, WIDTH, height, D.height, D.mobile ? 70 : 72, withDebugEarly ? debug : undefined)
       return { screenshot, height, candidates }
     }
-    // the store reloads or swaps its frame while we work on it (loopearplugs.com from a US server, after
+    // the store reloads or swaps its frame while we work on it (loopearplugs.com from Vercel, after
     // the market switch or the consent click: "Attempted to use detached Frame"), which failed the whole
     // pinning: once more in a fresh tab, where the store's cookies are now set (ticket 11)
+    // On Vercel the whole browser can die under the page as well (loopearplugs.com: "detached Frame", then
+    // "Connection closed" for the fresh tab): then once more in a new browser.
     const shot = await shoot().catch(async (e: unknown) => {
-      if (!isPageResetError(e)) throw e
-      debug.push(`page reset (${e instanceof Error ? e.message.slice(0, 80) : String(e)}): again in a fresh tab`)
-      console.warn('[locate] page reset, retrying in a fresh tab:', e instanceof Error ? e.message : e)
-      await Promise.all(tabs.splice(0).map((t) => t.close().catch(() => undefined)))
+      const gone = !b.connected
+      if (!gone && !isPageResetError(e)) throw e
+      const why = e instanceof Error ? e.message.slice(0, 80) : String(e)
+      debug.push(`${gone ? 'browser gone' : 'page reset'} (${why}): again in a ${gone ? 'new browser' : 'fresh tab'}`)
+      console.warn(`[locate] ${gone ? 'browser gone' : 'page reset'} after ${Date.now() - t0} ms, retrying in a ${gone ? 'new browser' : 'fresh tab'}:`, why)
+      if (gone) {
+        tabs.splice(0)
+        await b.close().catch(() => undefined)
+        browser = b = await launch()
+      } else {
+        await Promise.all(tabs.splice(0).map((t) => t.close().catch(() => undefined)))
+      }
       return shoot()
     })
     if (shot instanceof Response) return shot
@@ -447,6 +467,7 @@ export async function POST(request: NextRequest) {
     console.error('/api/locate error:', error)
     return NextResponse.json({ error: 'Could not place the findings on the page' }, { status: 500 })
   } finally {
+    closing = true
     if (browser) await browser.close().catch(() => undefined)
   }
 }
