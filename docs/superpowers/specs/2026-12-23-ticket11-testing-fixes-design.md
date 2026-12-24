@@ -31,8 +31,8 @@ Numbering follows the update sent to Louis.
 | 3 | Hang Eleven mobile menu bug | ✅ Done | `d0ecc2e` closed mobile menus stay closed | Local capture (menu closed, ADD TO BAG visible) and staging scan `355cb927-f877-4cea-a1d8-e40107e955c5` |
 | 4 | Scuffers scan not finishing | ✅ Done | `afbf3cb` crash recovery, `7d6a471` bot-check retry | Staging scan, live in Chrome (section 7) |
 | 5 | Cold Culture desktop picture | ✅ Done | `7d6a471` bot-check retry in `/api/locate` | Staging scan, live in Chrome (section 7) |
-| 6 | Hang Eleven slow loading | 🟡 Fix written, not on staging yet (section 3.3) | uncommitted | Local capture: cart step 6.1 → 3.6 s |
-| 7 | Cold Culture slow results | 🟡 Fix written, not on staging yet (section 3.3) | uncommitted | Local capture: cart step 13.5 → 10.2 s |
+| 6 | Hang Eleven slow loading | 🟡 Improved, partly confirmed (section 3.3) | `57bfbe6` | Staging: country switch 10.2 → 7.0 s; cart saving not measurable in a test scan |
+| 7 | Cold Culture slow results | 🟡 Improved, partly confirmed (section 3.3) | `57bfbe6`, `7d6a471` | Picture step no longer hits the bot check; cart saving not measurable in a test scan |
 | 8 | Loop Earplugs desktop and mobile pictures | ⏸ On hold | first fix `5ff6dfe` reverted in `0baaad3` | — |
 
 Nothing is on production yet: `main` has none of the Ticket 11 commits.
@@ -68,12 +68,44 @@ Change, only when the check shows (stores that open today keep their user agent)
 
 Cost of the retry: 8.5-10 s on a walled store (one more page load).
 
-### 3.2 Loop Earplugs pictures (point 8) — on hold
+### 3.2 Loop Earplugs pictures (point 8): specification and plan (24 Dec)
 
-The reverted commit had two parts: locate retries in a fresh tab when the store reloads mid-work ("Attempted to
-use detached Frame"), and the results page drops a mobile preview equal to the desktop picture. On hold.
+**What Louis saw (test 6, production):** (a) desktop picture on the results page cannot be scrolled; (b) the mobile
+picture is the desktop page inside a phone frame.
 
-### 3.3 Slow results (points 6, 7) — fix written, not on staging yet
+**Cause (found 24 Dec):**
+- (a) `/api/locate` (full-page picture) breaks a few seconds in on Vercel only: "Attempted to use detached Frame" or
+  "Connection closed" (the browser dies 45-60 s into the page; never locally). It returns 500, so the results page
+  falls back to the scan's first-screen preview, which is one screen and cannot scroll.
+- (b) The live preview stores the desktop picture as a placeholder for the phone; when the phone shot fails the
+  placeholder stays, so the phone frame shows the desktop page.
+
+**Requirements / expected outcome:**
+| # | Requirement | Pass when |
+| --- | --- | --- |
+| R1 | Desktop picture on the results page is the full page and scrolls | Loop: tall picture (about 5000 px), pins on it |
+| R2 | Mobile picture is a phone picture, never the desktop page | Loop: mobile picture differs from desktop, phone width |
+| R3 | If the full-page picture cannot be made, show "Preview unavailable", not a wrong picture | Mobile preview equal to desktop is dropped |
+| R4 | A crash on one run does not lose the picture | One more run in a new browser, inside `maxDuration` |
+| R5 | No change for stores that work today; scans keep their launch flags | Oodie, Cuyana, Cold Culture, Scuffers unchanged |
+| R6 | No extra paid calls | Free check uses no OpenRouter; no Browserbase |
+
+**Fix (smallest set, already in the branch, `78845af` + `3e22af1`):**
+1. `/api/locate`: one retry in a new browser when the run broke under us before 55 s (`brokeUnderUs`), and a log line
+   when the browser dies (R4).
+2. `/api/locate` on Vercel only: `--disable-dev-shm-usage` (shared memory in /tmp) and no video autoplay, to stop the
+   crash itself (R1, R4).
+3. Results page: a mobile preview equal to the desktop picture is dropped (R2, R3).
+
+**Steps:**
+1. Free checks, local ($0, no OpenRouter, no Browserbase): `tsc`, `tests/*.test.mjs`, `/api/locate?debug=1` without
+   findings on Loop desktop and mobile, then Oodie and Cuyana as no-regression (R5).
+2. Free check on staging: only the `/api/locate` call, no findings, so OpenRouter is never called (needs the branch on
+   staging; asks first).
+3. Verify R1-R6 from the outputs (height, pin count, desktop vs mobile picture).
+4. Paid check, only after 1-3 pass and after Louis-side approval of the cost: one Loop scan in Chrome on staging.
+
+### 3.3 Slow results (points 6, 7) — improved, partly confirmed
 
 Production step timings (`scan_jobs.answers`, read by the user in Supabase, 23 Dec):
 
@@ -98,6 +130,23 @@ Changes in `lib/scanV2/capture.ts` (waiting time only, no step removed):
 
 Local capture, before → after: cart step 6.1 → 3.6 s on Hang Eleven (cart count still found), 13.5 → 10.2 s on
 Cold Culture. The country switch does not happen from a local run: to measure on staging.
+
+
+Staging test scans, same pages before (`355cb927…`, `db8a52d8…`) and after `57bfbe6` (`9fb06f89…`, `04cf632b…`):
+
+| Step | Hang Eleven before → after | Cold Culture before → after |
+| --- | --- | --- |
+| Country switch | 10.2 → 7.0 s | 0 → 0 |
+| Cart step | 29.6 → 30.0 s | 42.2 → 43.6 s |
+| Page open | 21.1 → 20.0 s | 10.3 → 10.5 s |
+| AI judge (unchanged code) | 32.8 → 27.7 s | 48.1 → 24.2 s |
+| Whole scan | 236 → 245 s | 264 → 243 s |
+
+- Country switch: 3.2 s saved, confirmed.
+- Cart: a test scan's cart step also opens the cart drawer, cart page and checkout (30-43 s), so the 2.5 s pause is
+  lost in it. In customer scans the cart step was 10.9 s and 15.8 s (production): to measure there.
+- Totals move mostly with the AI judge (5-24 s between runs on its own): not a measure of this change.
+- No bot-check retry on staging (`open.botRetry` empty): from Vercel these stores do not show the check to the scan.
 
 ## 4. Tests
 

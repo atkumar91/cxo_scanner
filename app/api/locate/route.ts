@@ -44,6 +44,9 @@ const CONSENT_WORDS = ['accept', 'allow all', 'agree', 'aceptar', 'accepter', 't
 // first-screen preview: a desktop picture that cannot scroll, and the desktop frame in the phone. One more run,
 // in a new browser, when the first one broke early enough to finish inside maxDuration (a full run is ~40 s).
 const RETRY_BEFORE_MS = 55_000
+// maxDuration is 120 s. A run that is still going at 105 s is closed by us, so the answer is a clean error the
+// results page can handle (first-screen fallback), not Vercel's bare 504 (the second Loop run hung to 120 s).
+const GIVE_UP_AT_MS = 105_000
 class RetryLocate extends Error {}
 export async function POST(request: NextRequest) {
   const t0 = Date.now()
@@ -76,11 +79,19 @@ async function locateOnce(request: NextRequest, attempt: number, t0: number): Pr
 
   let browser: Awaited<ReturnType<typeof launchPuppeteerBrowser>> | null = null
   let closing = false // our own close at the end is no crash
+  let timedOut = false
+  let giveUp: ReturnType<typeof setTimeout> | undefined
   try {
     // Vercel only: shared memory in /tmp (/dev/shm is tiny on serverless machines, a known cause of browser crashes)
     // and videos never start (a screenshot shows the poster frame). loopearplugs.com crashed the browser 45-60 s
     // into this page on Vercel, every time; locally it never does (ticket 11). Scans keep their launch flags.
     browser = await launchPuppeteerBrowser({ windowSizeArg: `--window-size=${WIDTH},${D.height}`, serverlessExtraArgs: ['--disable-dev-shm-usage', '--autoplay-policy=user-gesture-required'] })
+    giveUp = setTimeout(() => {
+      timedOut = true
+      closing = true
+      console.warn(`[locate] giving up after ${Date.now() - t0} ms (${device} ${url}, run ${attempt})`)
+      browser?.close().catch(() => undefined)
+    }, Math.max(1000, GIVE_UP_AT_MS - (Date.now() - t0)))
     // a browser that dies says so in the logs, with when ("Connection closed" alone told us nothing, ticket 11)
     browser.on('disconnected', () => { if (!closing) console.warn(`[locate] browser gone after ${Date.now() - t0} ms (${device} ${url}, run ${attempt})`) })
     const page = await browser.newPage()
@@ -99,8 +110,15 @@ async function locateOnce(request: NextRequest, attempt: number, t0: number): Pr
       const bare = new URL(url).hostname.replace(/^www\./, '')
       await page.setCookie({ name: 'localization', value: home.country, domain: `.${bare}`, path: '/' }, ...(home.currency ? [{ name: 'cart_currency', value: home.currency, domain: `.${bare}`, path: '/' }] : [])).catch(() => {})
     }
+    // where a run that dies was (Vercel logs only say "browser gone after N ms")
+    const stage = (name: string) => { if (process.env.VERCEL) console.warn(`[locate] ${name} at ${Date.now() - t0} ms (${device}, run ${attempt})`) }
+    stage('browser ready')
     await openLikeScan(page, url)
-    if (home && (await switchToHome(page, home, url).catch(() => false))) await openLikeScan(page, url).catch(() => undefined)
+    stage('page open')
+    // Vercel only: no in-page country switch for the picture. Every Loop run on Vercel died 10-30 s after the
+    // switch (the form post reloads the page under us; "detached Frame"), and the mobile run died before it.
+    // The localization cookie above already asks for the home market. Local runs and scans are unchanged.
+    if (home && !process.env.VERCEL && (await switchToHome(page, home, url).catch(() => false))) await openLikeScan(page, url).catch(() => undefined)
     if (home && homeUrl(page.url(), home.country) !== page.url()) await openLikeScan(page, homeUrl(page.url(), home.country)).catch(() => undefined)
     // a bot check instead of the store (coldcultureworldwide.com, ticket 11: "Quick security check"): the shot was
     // one screen of that check, so the results page fell back to the product's first screen. Those checks catch a
@@ -120,6 +138,7 @@ async function locateOnce(request: NextRequest, attempt: number, t0: number): Pr
     // close the cookie banner so it doesn't cover the page we pin on. Consent apps often draw it 2 to 5 s
     // after load, and some inside a shadow root (drsquatch.com: 'Your Privacy'), so look twice now and
     // once more right before the screenshot
+    stage('consent')
     await closeConsent(page)
     await new Promise((r) => setTimeout(r, 1800))
     await closeConsent(page)
@@ -454,15 +473,18 @@ async function locateOnce(request: NextRequest, attempt: number, t0: number): Pr
     await closeConsent(page)
     await toTop(page)
     if (withDebugEarly) debug.push(`before shot: ${JSON.stringify(await page.evaluate(() => ({ y: window.scrollY, se: document.scrollingElement?.tagName, seTop: document.scrollingElement?.scrollTop, html: getComputedStyle(document.documentElement).overflowY, body: getComputedStyle(document.body).overflowY, active: (document.activeElement as HTMLElement | null)?.tagName + '.' + String((document.activeElement as HTMLElement | null)?.className || '').slice(0, 40), firstTop: Math.round(document.querySelector('header, [class*="header" i]')?.getBoundingClientRect().top ?? -1), mainTop: Math.round(document.querySelector('main')?.getBoundingClientRect().top ?? -1), chain: (() => { const out: string[] = []; let el: Element | null = document.querySelector('main'); while (el) { const st = getComputedStyle(el); if (el.scrollTop || st.transform !== 'none' || st.position !== 'static' || st.overflowY !== 'visible') out.push(`${el.tagName}.${String(el.className).slice(0, 30)} st${el.scrollTop} ${st.position} ${st.overflowY} ${st.transform.slice(0, 40)}`); el = el.parentElement } return out })(), vv: [window.visualViewport?.offsetTop, window.visualViewport?.pageTop, window.visualViewport?.scale], scrolled: Array.from(document.querySelectorAll('*')).filter((e) => e.scrollTop > 50).map((e) => `${e.tagName}.${String(e.className).slice(0, 30)}#${e.id} ${e.scrollTop}/${e.scrollHeight}`).slice(0, 5) })).catch((e) => String(e)))}`)
+    stage('measured, taking the picture')
     const screenshot = tall
       ? `data:image/jpeg;base64,${await page.screenshot({ type: 'jpeg', quality: D.mobile ? 70 : 72, encoding: 'base64', clip: { x: 0, y: 0, width: WIDTH, height }, captureBeyondViewport: false })}`
       : await stitchedShot(page, WIDTH, height, D.height, D.mobile ? 70 : 72, withDebugEarly ? debug : undefined)
 
+    stage('picture taken')
     debug.push(`${candidates.length} elements`)
     const pins = await matchFindings(findings, candidates as Candidate[], screenshot, debug, device)
     const withDebug = request.nextUrl.searchParams.get('debug') === '1'
     return NextResponse.json({ device, screenshot, width: WIDTH, height, pins, ...(withDebug ? { debug, candidates } : {}) })
   } catch (error) {
+    if (timedOut) return NextResponse.json({ error: 'The page took too long', reason: 'timeout' }, { status: 504 })
     if (attempt === 1 && Date.now() - t0 < RETRY_BEFORE_MS && brokeUnderUs(error, !!browser && !browser.connected)) {
       throw new RetryLocate(error instanceof Error ? error.message.slice(0, 120) : String(error))
     }
@@ -470,6 +492,7 @@ async function locateOnce(request: NextRequest, attempt: number, t0: number): Pr
     return NextResponse.json({ error: 'Could not place the findings on the page' }, { status: 500 })
   } finally {
     closing = true
+    if (giveUp) clearTimeout(giveUp)
     if (browser) await browser.close().catch(() => undefined)
   }
 }
