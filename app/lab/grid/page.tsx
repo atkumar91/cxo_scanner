@@ -8,13 +8,14 @@ import { useCallback, useEffect, useState } from 'react'
 import { api } from '@/lib/base'
 
 type Label = 'pass' | 'fail' | 'na' | 'skip'
+type Box = { x: number; y: number; w: number; h: number }
 type Suggestion = { label: Label; why: string; model: string }
 type Store = {
   id: string
   url: string
   label: Label | null
   answer: { answer: string; reason: string; by?: string; coveredByShopify?: boolean } | null
-  images: { label: string; url: string }[]
+  images: { label: string; url: string; zoom?: Box; zoomName?: string }[]
   suggestion: Suggestion | null
 }
 type Data = {
@@ -170,11 +171,7 @@ export default function GridLabelling() {
                     <div className="h-[380px] overflow-y-auto bg-[var(--bg-subtle)]">
                       {s.images.length === 0 && <p className="p-4 text-sm text-[var(--text-muted)]">No screenshot for this part of the page.</p>}
                       {s.images.map((img) => (
-                        <figure key={img.url} className="border-b border-[var(--border)] last:border-b-0">
-                          <figcaption className="px-3 py-1.5 text-[11px] text-[var(--text-muted)]">{img.label}</figcaption>
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img src={img.url} alt={img.label} loading="lazy" className="block w-full" />
-                        </figure>
+                        <Shot key={`${img.url}-${cp}`} img={img} />
                       ))}
                     </div>
 
@@ -263,5 +260,49 @@ export default function GridLabelling() {
         )}
       </div>
     </main>
+  )
+}
+
+/** One screenshot in a card. Zoom (ticket 5, step 3.2, as on the label page): only the part the checkpoint is
+ *  about (header, buy box, gallery, footer), scaled to the card's width, until the whole screenshot is asked for. */
+function Shot({ img }: { img: Store['images'][number] }) {
+  const [whole, setWhole] = useState(false)
+  const z = img.zoom && !whole ? img.zoom : null
+  const mobile = /^mobile/i.test(img.label)
+  // the image's own height / width, read as soon as it is there: onLoad alone misses an image that finished
+  // loading before the page's script ran (the window then used a guessed ratio and cut the part short)
+  const [ratio, setRatio] = useState<number | null>(null)
+  const read = (im: HTMLImageElement | null) => {
+    if (im?.complete && im.naturalWidth) setRatio(im.naturalHeight / im.naturalWidth)
+  }
+  return (
+    <figure className="border-b border-[var(--border)] last:border-b-0">
+      <figcaption className="flex items-center gap-2 px-3 py-1.5 text-[11px] text-[var(--text-muted)]">
+        <span className="min-w-0 flex-1 truncate">{z ? `Zoomed to the ${img.zoomName ? img.zoomName.toLowerCase() : 'part'} · ` : ''}{img.label}</span>
+        {img.zoom && (
+          <button type="button" onClick={() => setWhole((v) => !v)} className="shrink-0 font-semibold text-[var(--text)] hover:underline">
+            {whole ? 'Zoom in' : 'Show the whole screenshot'}
+          </button>
+        )}
+      </figcaption>
+      {z ? (
+        // a window onto the part: its height keeps the part's own proportions (the image's ratio is read on load)
+        <div className="relative w-full overflow-hidden" style={{ paddingTop: `${(z.h / z.w) * (ratio ?? (mobile ? 2.16 : 0.625)) * 100}%` }}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={img.url}
+            alt={img.label}
+            loading="lazy"
+            className="absolute block h-auto max-w-none"
+            style={{ width: `${100 / z.w}%`, left: `${(-z.x / z.w) * 100}%`, top: `${(-z.y / z.h) * 100}%` }}
+            ref={read}
+            onLoad={(e) => read(e.currentTarget)}
+          />
+        </div>
+      ) : (
+        /* eslint-disable-next-line @next/next/no-img-element */
+        <img src={img.url} alt={img.label} loading="lazy" className="block w-full" />
+      )}
+    </figure>
   )
 }

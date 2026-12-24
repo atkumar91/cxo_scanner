@@ -4,8 +4,9 @@
 // answer first, so every click teaches the scanner something.
 import { NextRequest, NextResponse } from 'next/server'
 import { getLabels, getModes, getSuggestions, getTestScan, imageUrls, labAllowed, labelQueue, listTestScans, patchLabels, patchModes, type LabLabel } from '@/lib/lab/store'
-import { pickImages } from '@/lib/lab/gridImages'
+import { pickImages, tabFor, tabOf } from '@/lib/lab/gridImages'
 import { minLabels } from '@/lib/lab/verdict'
+import { focusByAreas, zoomBox, zoomPlaces } from '@/lib/lab/labelling'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
@@ -42,14 +43,26 @@ export async function GET(req: NextRequest) {
     pick.map(async (r) => {
       const urls = await imageUrls(r.scan).catch(() => [] as string[])
       const labels = r.scan.images.map((i) => i.label)
-      const idx = pickImages(r.checkpoint, labels, r.answer?.seen)
+      // zoom (ticket 5, step 3.2), as on the label page: scans from 18 Dec on know where the header, buy box,
+      // gallery and footer sit in each screenshot; a checkpoint only about those parts opens on them
+      const seenIn = ((r.scan.rules || []).find((x) => x.id === cp) as { seenIn?: string[] } | undefined)?.seenIn
+      const places = zoomPlaces(seenIn, r.checkpoint.area)
+      // the screenshots that hold those parts, on the card's device (up to three), else the usual choice
+      const tab = tabFor(r.checkpoint, labels)
+      const byAreas = (tab === 'desktop' || tab === 'mobile') && focusByAreas(r.scan.images.map((im) => im.areas), places)?.focus.filter((i) => tabOf(labels[i]) === tab)
+      const idx = byAreas && byAreas.length ? byAreas.slice(0, 3) : pickImages(r.checkpoint, labels, r.answer?.seen)
       const sugg = (await getSuggestions(r.scan.id).catch(() => ({}) as Awaited<ReturnType<typeof getSuggestions>>))[cp] || null
       return {
         id: r.scan.id,
         url: r.scan.url,
         label: r.label,
         answer: r.answer ? { answer: r.answer.answer, reason: r.answer.reason, by: r.answer.by, coveredByShopify: r.answer.coveredByShopify } : null,
-        images: idx.map((i) => ({ label: labels[i], url: urls[i] })).filter((x) => x.url),
+        images: idx
+          .map((i) => {
+            const zoom = zoomBox(r.scan.images[i]?.areas, places)
+            return { label: labels[i], url: urls[i], ...(zoom ? { zoom, zoomName: places.join(' and ') } : {}) }
+          })
+          .filter((x) => x.url),
         suggestion: sugg,
       }
     }),
