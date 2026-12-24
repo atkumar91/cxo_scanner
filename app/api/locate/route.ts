@@ -77,7 +77,10 @@ async function locateOnce(request: NextRequest, attempt: number, t0: number): Pr
   let browser: Awaited<ReturnType<typeof launchPuppeteerBrowser>> | null = null
   let closing = false // our own close at the end is no crash
   try {
-    browser = await launchPuppeteerBrowser({ windowSizeArg: `--window-size=${WIDTH},${D.height}` })
+    // Vercel only: shared memory in /tmp (/dev/shm is tiny on serverless machines, a known cause of browser crashes)
+    // and videos never start (a screenshot shows the poster frame). loopearplugs.com crashed the browser 45-60 s
+    // into this page on Vercel, every time; locally it never does (ticket 11). Scans keep their launch flags.
+    browser = await launchPuppeteerBrowser({ windowSizeArg: `--window-size=${WIDTH},${D.height}`, serverlessExtraArgs: ['--disable-dev-shm-usage', '--autoplay-policy=user-gesture-required'] })
     // a browser that dies says so in the logs, with when ("Connection closed" alone told us nothing, ticket 11)
     browser.on('disconnected', () => { if (!closing) console.warn(`[locate] browser gone after ${Date.now() - t0} ms (${device} ${url}, run ${attempt})`) })
     const page = await browser.newPage()
