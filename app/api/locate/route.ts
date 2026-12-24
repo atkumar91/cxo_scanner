@@ -82,10 +82,9 @@ async function locateOnce(request: NextRequest, attempt: number, t0: number): Pr
   let timedOut = false
   let giveUp: ReturnType<typeof setTimeout> | undefined
   try {
-    // Vercel only: shared memory in /tmp (/dev/shm is tiny on serverless machines, a known cause of browser crashes)
-    // and videos never start (a screenshot shows the poster frame). loopearplugs.com crashed the browser 45-60 s
-    // into this page on Vercel, every time; locally it never does (ticket 11). Scans keep their launch flags.
-    browser = await launchPuppeteerBrowser({ windowSizeArg: `--window-size=${WIDTH},${D.height}`, serverlessExtraArgs: ['--disable-dev-shm-usage', '--autoplay-policy=user-gesture-required'] })
+    // same launch as the scan (no extra flags): the scan's browser opens loopearplugs.com on Vercel, this route's
+    // browser, with --disable-dev-shm-usage and --autoplay-policy added, died 10-30 s in (ticket 11)
+    browser = await launchPuppeteerBrowser({ windowSizeArg: `--window-size=${WIDTH},${D.height}` })
     giveUp = setTimeout(() => {
       timedOut = true
       closing = true
