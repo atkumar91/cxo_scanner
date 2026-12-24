@@ -139,8 +139,11 @@ async function locateOnce(request: NextRequest, attempt: number, t0: number): Pr
     // once more right before the screenshot
     stage('consent')
     await closeConsent(page)
+    stage('consent click 1 done')
     await new Promise((r) => setTimeout(r, 1800))
+    stage('wait 1.8 s done')
     await closeConsent(page)
+    stage('consent click 2 done')
     await new Promise((r) => setTimeout(r, 700))
     // if a click still took us off the store, go back to the page we were asked to pin
     try {
@@ -149,7 +152,9 @@ async function locateOnce(request: NextRequest, attempt: number, t0: number): Pr
 
     // newsletter popups and chat bubbles: Escape, then hide anything fixed that covers the page,
     // and undo the scroll lock popups put on <html>/<body>
+    stage('Escape')
     await page.keyboard.press('Escape').catch(() => undefined)
+    stage('hide overlays')
     await page
       .evaluate(() => {
         const vw = window.innerWidth
@@ -181,10 +186,12 @@ async function locateOnce(request: NextRequest, attempt: number, t0: number): Pr
         }
       })
       .catch(() => undefined)
+    stage('overlays hidden')
     await new Promise((r) => setTimeout(r, 300))
 
     // backdrops that dim the whole page (cookie walls, modals) are often pseudo-elements or
     // classed overlays rather than big fixed boxes: hide those too
+    stage('step L188')
     await page
       .addStyleTag({
         content: `
@@ -195,6 +202,7 @@ async function locateOnce(request: NextRequest, attempt: number, t0: number): Pr
       .catch(() => undefined)
     // cookie and popup layers by name, but never the page itself: some stores put a "cookie" class on
     // <html> (deathwishcoffee.com: "csm-cookie-embed"), which once blanked the whole screenshot
+    stage('step L198')
     await page
       .evaluate(() => {
         const SEL = '[aria-modal="true"], dialog[open], [class*="modal-backdrop" i], [class*="modal__overlay" i], [class*="popup-overlay" i], [id*="cookie" i], [class*="cookie" i], [id*="consent" i], [class*="consent" i], [id*="onetrust" i], [id*="didomi" i], [class*="klaviyo-form" i], [class*="needsclick" i][role="dialog"], [id*="usercentrics" i]'
@@ -206,6 +214,7 @@ async function locateOnce(request: NextRequest, attempt: number, t0: number): Pr
         }
       })
       .catch(() => undefined)
+    stage('step L209')
     await page
       .evaluate(() => {
         // anything fixed or absolute that covers most of the viewport with a see-through dark fill
@@ -225,11 +234,13 @@ async function locateOnce(request: NextRequest, attempt: number, t0: number): Pr
 
     // Show the page as a shopper sees it after scrolling through it: scroll slowly so lazy sections
     // and scroll-reveal animations fire, then freeze every animation in its finished state.
+    stage('step L228')
     await page
       .addStyleTag({
         content: `*, *::before, *::after { animation-duration: 0s !important; animation-delay: 0s !important; transition: none !important; scroll-behavior: auto !important; }`,
       })
       .catch(() => undefined)
+    stage('step L233')
     await page.evaluate(async (h: number) => {
       for (let y = 0; y < h; y += 400) {
         window.scrollTo(0, y)
@@ -238,6 +249,7 @@ async function locateOnce(request: NextRequest, attempt: number, t0: number): Pr
       window.scrollTo(0, h)
       await new Promise((r) => setTimeout(r, 400))
     }, MAX_HEIGHT)
+    stage('step L241')
     await page
       .evaluate(() => {
         // lazy images that are still empty: load them now
@@ -266,10 +278,12 @@ async function locateOnce(request: NextRequest, attempt: number, t0: number): Pr
         }
       })
       .catch(() => undefined)
+    stage('scroll to top')
     await toTop(page)
     await new Promise((r) => setTimeout(r, 600))
     // sticky bars that appear on scroll (add-to-cart bar, back-to-top) would be printed in the middle
     // of a full-page shot: hide everything fixed except the header at the very top
+    stage('step L273')
     await page
       .evaluate(() => {
         for (const el of Array.from(document.querySelectorAll<HTMLElement>('body *'))) {
@@ -284,8 +298,10 @@ async function locateOnce(request: NextRequest, attempt: number, t0: number): Pr
         }
       })
       .catch(() => undefined)
+    stage('step L287')
     await new Promise((r) => setTimeout(r, 300))
 
+    stage('bottom check')
     if (bottomOnly) {
       await page.evaluate(async () => {
         const end = () => Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)
@@ -312,6 +328,7 @@ async function locateOnce(request: NextRequest, attempt: number, t0: number): Pr
       await new Promise((r) => setTimeout(r, 900))
       await toTop(page)
     }
+    stage('measuring elements')
     const { candidates, height } = await page.evaluate(
       (maxH: number, maxN: number) => {
         type Zone = 'buybox' | 'other-product' | 'page'
@@ -469,7 +486,9 @@ async function locateOnce(request: NextRequest, attempt: number, t0: number): Pr
       MAX_ELEMENTS,
     )
 
+    stage('consent click 3')
     await closeConsent(page)
+    stage('to top')
     await toTop(page)
     if (withDebugEarly) debug.push(`before shot: ${JSON.stringify(await page.evaluate(() => ({ y: window.scrollY, se: document.scrollingElement?.tagName, seTop: document.scrollingElement?.scrollTop, html: getComputedStyle(document.documentElement).overflowY, body: getComputedStyle(document.body).overflowY, active: (document.activeElement as HTMLElement | null)?.tagName + '.' + String((document.activeElement as HTMLElement | null)?.className || '').slice(0, 40), firstTop: Math.round(document.querySelector('header, [class*="header" i]')?.getBoundingClientRect().top ?? -1), mainTop: Math.round(document.querySelector('main')?.getBoundingClientRect().top ?? -1), chain: (() => { const out: string[] = []; let el: Element | null = document.querySelector('main'); while (el) { const st = getComputedStyle(el); if (el.scrollTop || st.transform !== 'none' || st.position !== 'static' || st.overflowY !== 'visible') out.push(`${el.tagName}.${String(el.className).slice(0, 30)} st${el.scrollTop} ${st.position} ${st.overflowY} ${st.transform.slice(0, 40)}`); el = el.parentElement } return out })(), vv: [window.visualViewport?.offsetTop, window.visualViewport?.pageTop, window.visualViewport?.scale], scrolled: Array.from(document.querySelectorAll('*')).filter((e) => e.scrollTop > 50).map((e) => `${e.tagName}.${String(e.className).slice(0, 30)}#${e.id} ${e.scrollTop}/${e.scrollHeight}`).slice(0, 5) })).catch((e) => String(e)))}`)
     stage('measured, taking the picture')
