@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import type { Page } from 'puppeteer-core'
 import { OpenRouter } from '@openrouter/sdk'
 import { launchPuppeteerBrowser } from '@/lib/puppeteer/launchPuppeteer'
+import { brokeUnderUs } from '@/lib/previewRetry'
 import { prepare as prepareForScan, open as openLikeScan, homeMarket, homeUrl, switchToHome, walled } from '@/lib/scanV2/capture'
 
 /**
@@ -38,7 +39,26 @@ type Finding = { id: string; title: string; reason?: string; area?: string }
 
 const CONSENT_WORDS = ['accept', 'allow all', 'agree', 'aceptar', 'accepter', 'tout accepter', 'akzeptieren', 'accetta', 'aceitar', 'ok', 'got it', 'alle akzeptieren', 'accepteren']
 
+// Ticket 11 (loopearplugs.com, on Vercel only): the store reloads under us ("Attempted to use detached Frame") or
+// the browser dies a few seconds in ("Connection closed"). The results page then fell back to the scan's
+// first-screen preview: a desktop picture that cannot scroll, and the desktop frame in the phone. One more run,
+// in a new browser, when the first one broke early enough to finish inside maxDuration (a full run is ~40 s).
+const RETRY_BEFORE_MS = 55_000
+class RetryLocate extends Error {}
 export async function POST(request: NextRequest) {
+  const t0 = Date.now()
+  const text = await request.text().catch(() => '')
+  const copy = () => new NextRequest(request.url, { method: 'POST', headers: request.headers, body: text })
+  try {
+    return await locateOnce(copy(), 1, t0)
+  } catch (e) {
+    if (!(e instanceof RetryLocate)) throw e
+    console.warn(`[locate] ${e.message} after ${Date.now() - t0} ms: once more in a new browser`)
+    return locateOnce(copy(), 2, t0)
+  }
+}
+
+async function locateOnce(request: NextRequest, attempt: number, t0: number): Promise<Response> {
   const body = (await request.json().catch(() => ({}))) as { url?: string; findings?: Finding[]; device?: string; region?: string; limit?: number }
   const device: Device = body.device === 'mobile' ? 'mobile' : 'desktop'
   const D = DEVICES[device]
@@ -55,8 +75,11 @@ export async function POST(request: NextRequest) {
   let url = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`
 
   let browser: Awaited<ReturnType<typeof launchPuppeteerBrowser>> | null = null
+  let closing = false // our own close at the end is no crash
   try {
     browser = await launchPuppeteerBrowser({ windowSizeArg: `--window-size=${WIDTH},${D.height}` })
+    // a browser that dies says so in the logs, with when ("Connection closed" alone told us nothing, ticket 11)
+    browser.on('disconnected', () => { if (!closing) console.warn(`[locate] browser gone after ${Date.now() - t0} ms (${device} ${url}, run ${attempt})`) })
     const page = await browser.newPage()
     await page.setViewport({ width: WIDTH, height: D.height, deviceScaleFactor: 1, isMobile: D.mobile, hasTouch: D.mobile })
     const debug: string[] = []
@@ -437,9 +460,13 @@ export async function POST(request: NextRequest) {
     const withDebug = request.nextUrl.searchParams.get('debug') === '1'
     return NextResponse.json({ device, screenshot, width: WIDTH, height, pins, ...(withDebug ? { debug, candidates } : {}) })
   } catch (error) {
+    if (attempt === 1 && Date.now() - t0 < RETRY_BEFORE_MS && brokeUnderUs(error, !!browser && !browser.connected)) {
+      throw new RetryLocate(error instanceof Error ? error.message.slice(0, 120) : String(error))
+    }
     console.error('/api/locate error:', error)
     return NextResponse.json({ error: 'Could not place the findings on the page' }, { status: 500 })
   } finally {
+    closing = true
     if (browser) await browser.close().catch(() => undefined)
   }
 }

@@ -30,3 +30,13 @@ export function needsFreshTab(error: unknown): boolean {
   if (m.includes('connection closed')) return false
   return m.includes('target closed') || m.includes('session closed')
 }
+
+/**
+ * /api/locate (ticket 11, loopearplugs.com on Vercel): worth one more run in a new browser. The page was swapped
+ * under us, or the browser, the tab or the page's process went away. Not for a store that refuses us or a slow page.
+ */
+export function brokeUnderUs(error: unknown, browserGone: boolean): boolean {
+  if (browserGone || isPageResetError(error)) return true
+  const m = messageOf(error)
+  return m.includes('connection closed') || m.includes('target closed') || m.includes('session closed') || m.includes('page crashed')
+}

@@ -194,7 +194,12 @@ function ResultsView() {
         setResults([...parsed].sort((a, b) => rank(a) - rank(b)))
       }
       const s = (k: string) => sessionStorage.getItem(k) ?? localStorage.getItem(k)
-      setPreview({ desktop: s('scanPreviewDesktop') || sessionStorage.getItem('lastScreenshot'), mobile: s('scanPreviewMobile') })
+      // a mobile preview that is the desktop picture is no mobile preview: the live preview sends the desktop
+      // frame as a placeholder and keeps it when the phone shot fails (loopearplugs.com, ticket 11), which showed
+      // the desktop page squeezed into the phone. No picture ("Preview unavailable") beats a wrong one.
+      const desk = s('scanPreviewDesktop') || sessionStorage.getItem('lastScreenshot')
+      const phone = s('scanPreviewMobile')
+      setPreview({ desktop: desk, mobile: phone && phone !== desk ? phone : null })
       if (window.matchMedia('(max-width: 810px)').matches) setDevice('mobile')
     } catch (e) {
       console.error('Error loading scan results:', e)
