@@ -120,8 +120,8 @@ test('the zoom covers the parts, a little wider', () => {
   assert.deepEqual(zoomBox({ 'Buy box': { x: 0.5, y: 0.2, w: 0.45, h: 0.5 } }, ['Buy box']), { x: 0.48, y: 0.18, w: 0.49, h: 0.54 })
   // two parts: the box around both
   assert.deepEqual(zoomBox({ Header: { x: 0, y: 0, w: 1, h: 0.1 }, 'Buy box': { x: 0.5, y: 0.3, w: 0.4, h: 0.2 } }, ['Header', 'Buy box']), { x: 0, y: 0, w: 1, h: 0.52 })
-  // older areas without x/w: full width
-  assert.deepEqual(zoomBox({ Footer: { y: 0.5, h: 0.3 } }, ['Footer']), { x: 0, y: 0.48, w: 1, h: 0.34 })
+  // older areas without x/w: full width (and a footer runs to the bottom of the picture)
+  assert.deepEqual(zoomBox({ Footer: { y: 0.5, h: 0.3 } }, ['Footer']), { x: 0, y: 0.48, w: 1, h: 0.52 })
   // the part is not in this picture, or fills it: no zoom
   assert.equal(zoomBox({ Footer: { x: 0, y: 0.5, w: 1, h: 0.5 } }, ['Buy box']), null)
   assert.equal(zoomBox({ Gallery: { x: 0.02, y: 0.02, w: 0.96, h: 0.95 } }, ['Gallery']), null)
@@ -135,4 +135,13 @@ test('the screenshots shown are the ones that hold the part; unknown falls back'
   // older scans recorded nothing: null, so the label page keeps choosing by name
   assert.equal(focusByAreas([undefined, undefined], ['Buy box']), null)
   assert.equal(focusByAreas(shots, []), null)
+})
+
+test('a footer zoom keeps the bottom bar, a header zoom keeps what sits above it', () => {
+  // doreandrose.com, 24 Dec: the footer element stops above the payment logos and copyright (a separate bar)
+  assert.deepEqual(zoomBox({ Footer: { x: 0, y: 0.193, w: 1, h: 0.566 } }, ['Footer']), { x: 0, y: 0.173, w: 1, h: 0.827 })
+  // an announcement bar above the measured header stays in
+  assert.deepEqual(zoomBox({ Header: { x: 0, y: 0.06, w: 1, h: 0.1 } }, ['Header']), { x: 0, y: 0, w: 1, h: 0.18 })
+  // other parts keep their own band
+  assert.deepEqual(zoomBox({ Gallery: { x: 0.05, y: 0.2, w: 0.5, h: 0.4 } }, ['Gallery']), { x: 0.03, y: 0.18, w: 0.54, h: 0.44 })
 })

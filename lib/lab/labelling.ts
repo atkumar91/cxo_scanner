@@ -77,8 +77,12 @@ export function zoomBox(areas: ShotAreas | undefined, places: string[]): { x: nu
   if (!hits.length) return null
   const pad = 0.02
   const r3 = (v: number) => Math.round(v * 1000) / 1000
-  const top = Math.max(0, Math.min(...hits.map((a) => a.y)) - pad)
-  const bottom = Math.min(1, Math.max(...hits.map((a) => a.y + a.h)) + pad)
+  // the footer runs to the end of the page and the header starts at its top: the measured element often misses a
+  // bottom bar (payment logos, copyright: doreandrose.com) or an announcement bar above it, which are what such
+  // checkpoints ask about. Never cut them off.
+  const shown = places.filter((p) => areas?.[p] && (areas[p] as ShotArea).h > 0)
+  const top = shown.includes('Header') ? 0 : Math.max(0, Math.min(...hits.map((a) => a.y)) - pad)
+  const bottom = shown.includes('Footer') ? 1 : Math.min(1, Math.max(...hits.map((a) => a.y + a.h)) + pad)
   const left = Math.max(0, Math.min(...hits.map((a) => a.x ?? 0)) - pad)
   const right = Math.min(1, Math.max(...hits.map((a) => (a.x ?? 0) + (a.w ?? 1))) + pad)
   // nearly the whole picture anyway: no zoom
