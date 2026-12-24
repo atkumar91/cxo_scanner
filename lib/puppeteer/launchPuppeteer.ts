@@ -10,6 +10,8 @@ export type LaunchedBrowser = Awaited<ReturnType<typeof puppeteerCore.launch>>
  */
 export async function launchPuppeteerBrowser(options?: {
   windowSizeArg?: string
+  /** Added on Vercel only, for one caller (the scan's own launch is unchanged). */
+  serverlessExtraArgs?: string[]
 }): Promise<LaunchedBrowser> {
   const windowSizeArg = options?.windowSizeArg ?? '--window-size=1280,800'
 
@@ -36,7 +38,7 @@ export async function launchPuppeteerBrowser(options?: {
       // Sparticuz-recommended args for AWS/Vercel serverless, without --single-process: in one process,
       // opening a private window (createBrowserContext: add-to-cart feedback, zoom, search, filters, cookie
       // banner) fails with "Target.createTarget: Target closed" and takes the whole browser down
-      args: [...chromium.args.filter((a) => a !== '--single-process'), windowSizeArg, '--disable-web-security'],
+      args: [...chromium.args.filter((a) => a !== '--single-process'), windowSizeArg, '--disable-web-security', ...(options?.serverlessExtraArgs ?? [])],
     })
   }
 
