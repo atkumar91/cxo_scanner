@@ -495,9 +495,11 @@ async function stitchedShot(page: Page, width: number, height: number, vh: numbe
     if (b64) parts.push({ y: top, b64 })
     if (top + vh >= height) break
   }
-  await freezeScroll(page, false)
-  await toTop(page)
-  const canvas = await page.browser().newPage()
+  // the store's page is done with here (elements measured, bands shot): closed before the canvas tab opens,
+  // so the browser never holds both. Two tall tabs at once was ~2 GB on loopearplugs.com (ticket 11, test 6)
+  const browser = page.browser()
+  await page.close().catch(() => {})
+  const canvas = await browser.newPage()
   try {
     return await canvas.evaluate(
       async (ps: { y: number; b64: string }[], w: number, h: number, q: number) => {

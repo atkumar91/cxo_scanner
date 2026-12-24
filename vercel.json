@@ -59,6 +59,9 @@
     },
     "app/api/lab/capture/route.ts": {
       "memory": 3009
+    },
+    "app/api/locate/route.ts": {
+      "memory": 3009
     }
   }
 }
