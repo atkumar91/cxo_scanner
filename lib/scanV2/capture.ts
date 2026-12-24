@@ -3973,9 +3973,26 @@ async function cartTest(page: Page): Promise<{ note: string; tile?: Tile }> {
   // (bot protection sometimes refuses /products/x.js after a few page loads). A sold-out product: another
   // product of the store fills the cart, for the cart and checkout steps only (owner decision 2026-12-14).
   type Added = { ok: boolean; status?: number; description?: string; count?: number; fallback?: boolean; allSoldOut?: boolean; id?: number; none?: string }
+  // the browser's own fetch, from a blank frame: a cart app on nuori.com wraps the page's fetch, and through it
+  // /cart/add.js never answered, so the test waited for Puppeteer's 180 s limit (24 Dec, ticket 4: 186 s of a
+  // 287 s scan). The plain fetch adds the item in about 1 s. Each request still gives up after 8 s, and the
+  // whole test after 25 s from our side, so no other store can hang here
+  const CART_TEST_MS = 25000
   const add = (qty: number, fixed: number | null) =>
+    Promise.race([
     page
       .evaluate(async (qty: number, fixed: number | null): Promise<Added> => {
+        let own: typeof window.fetch = window.fetch.bind(window)
+        // removed when the test ends (finally below): some Chrome versions refuse a fetch from a removed frame
+        let fr: HTMLIFrameElement | null = null
+        try {
+          fr = document.createElement('iframe')
+          fr.style.display = 'none'
+          document.documentElement.appendChild(fr)
+          const f = fr.contentWindow?.fetch
+          if (f) own = f.bind(window)
+        } catch {}
+        const fetch = (u: string, o: RequestInit = {}) => own(u, { ...o, signal: AbortSignal.timeout(8000) })
         try {
           let id: number | null = fixed
           let fallback = false
@@ -4012,9 +4029,13 @@ async function cartTest(page: Page): Promise<{ note: string; tile?: Tile }> {
           return { ok: true, count: c.item_count, fallback, id }
         } catch (e) {
           return { ok: false, none: 'cart test failed' }
+        } finally {
+          fr?.remove()
         }
       }, qty, fixed)
-      .catch((): Added => ({ ok: false, none: 'cart test failed' }))
+      .catch((): Added => ({ ok: false, none: 'cart test failed' })),
+    new Promise<Added>((r) => setTimeout(() => r({ ok: false, none: 'cart test failed (no answer in 25 s)' }), CART_TEST_MS)),
+    ])
   let added = await add(1, null)
   let quantity = 1
   // a minimum-quantity app refused one item: once more with the quantity it asks for (2 to 10)
@@ -5906,6 +5927,8 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
       await desktop.waitForNetworkIdle({ idleTime: 800, timeout: 6000 }).catch(() => {})
       cart = await cartTest(desktop)
     }
+    // the desktop cart step split in parts (ticket 4: nuori spent 219 s here, 24 Dec): which part is slow
+    mark('c.test')
     // no Shopify cart endpoint (headless storefront) or a refused add: click "Add to cart" like a shopper
     let clickedVariant: string | undefined
     if (!cart.note.startsWith('one item') && opts.extended) {
@@ -5921,6 +5944,7 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
         await cleanPage(desktop)
       }
     }
+    mark('c.click')
     const itemInCart = cart.note.startsWith('one item')
     if (process.env.SCANV2_DEBUG) console.log('[cart test]', cart.note, desktop.url())
     let desktopCartView = itemInCart && opts.extended ? await cartView(desktop, 'desktop', DESKTOP.width, DESKTOP.height).catch(() => undefined) : undefined
@@ -5932,6 +5956,7 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
       await cleanPage(desktop)
       desktopCartView = await cartView(desktop, 'desktop', DESKTOP.width, DESKTOP.height).catch(() => undefined)
     }
+    mark('c.view')
     const cartKind = itemInCart && opts.extended ? kindOf(desktopCartView) : undefined
     // the icon opened a drawer (or nothing): capture the cart page too
     // the cart's checkout button on hover (desktop only): in the drawer, or on the cart page below
@@ -5940,6 +5965,7 @@ async function captureOnce(rawUrl: string, opts: { extended?: boolean; remote?: 
     const desktopCartPage = desktopCartPageRun.tiles
     if (!checkoutHover && desktopCartPage.length) checkoutHover = await measureCheckoutHover(desktop).catch(() => null)
     if (itemInCart && opts.extended) (facts as Record<string, unknown>).checkoutHover = checkoutHover
+    mark('c.page')
     // checkout: in a Browserbase browser when configured (Shopify refuses ours), otherwise in ours
     // runs alongside the mobile capture, capped, so the whole scan stays inside the function's time limit
     // when our add-to-cart click failed (bundle widgets, custom buttons), checkout can still be reached from

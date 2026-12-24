@@ -43,7 +43,8 @@ def scan(base, store, key, browserbase=True):
         q = {"key": key, **({} if browserbase else {"browserbase": "0"})}
         data = call(f"{base}/scan/api/lab/capture?{urllib.parse.urlencode(q)}", {"url": store["url"]})
         diag = data.get("diag") or {}
-        return {**store, "seconds": round(time.time() - t0), "diag": {k: diag.get(k) for k in FIELDS}}
+        # stageMs: time per capture step (ms), to find the slow step of a slow store
+        return {**store, "seconds": round(time.time() - t0), "diag": {k: diag.get(k) for k in FIELDS}, "stageMs": data.get("stageMs")}
     except urllib.error.HTTPError as e:
         return {**store, "seconds": round(time.time() - t0), "error": f"{e.code} {e.read().decode()[:200]}"}
     except Exception as e:

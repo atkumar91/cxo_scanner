@@ -1,0 +1,34 @@
+{
+ "base": "https://cxo-scanner-git-staging-cxo-studio.vercel.app",
+ "stamp": "202612241124",
+ "stores": [
+  {
+   "id": "packagefreeshop",
+   "url": "https://packagefreeshop.com/products/multi-purpose-cleaning-spray-1",
+   "theme": "Pitch",
+   "seconds": 301,
+   "error": "504 An error occurred with your deployment\n\nFUNCTION_INVOCATION_TIMEOUT\n\nbom1::p9fxx-1798111476465-15759d037469\n"
+  },
+  {
+   "id": "partakefoods",
+   "url": "https://partakefoods.com/products/girl-scouts-sparkables",
+   "theme": "custom",
+   "seconds": 301,
+   "error": "504 An error occurred with your deployment\n\nFUNCTION_INVOCATION_TIMEOUT\n\nbom1::q7lvx-1798111777299-72b24ff4a74f\n"
+  },
+  {
+   "id": "yellowleafhammocks",
+   "url": "https://yellowleafhammocks.com/products/hammock-yacht",
+   "theme": "custom",
+   "seconds": 301,
+   "error": "504 An error occurred with your deployment\n\nFUNCTION_INVOCATION_TIMEOUT\n\nbom1::tkf7b-1798112078150-d7787fc92674\n"
+  },
+  {
+   "id": "gymshark",
+   "url": "https://gymshark.com/products/gymshark-storm-seamless-leggings-leggings-purple-aw26",
+   "theme": "custom (GS2)",
+   "seconds": 301,
+   "error": "504 An error occurred with your deployment\n\nFUNCTION_INVOCATION_TIMEOUT\n\nbom1::kxgv5-1798112378877-305ae7e43f9b\n"
+  }
+ ]
+}

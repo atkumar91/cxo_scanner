@@ -1,0 +1,835 @@
+{
+ "base": "https://cxo-scanner-git-staging-cxo-studio.vercel.app",
+ "stamp": "202612241102",
+ "stores": [
+  {
+   "id": "brooklinen",
+   "url": "https://brooklinen.com/products/patchwork-quilt",
+   "theme": "Dawn",
+   "seconds": 111,
+   "diag": {
+    "cartView": true,
+    "mobileCartView": false,
+    "cartPage": 0,
+    "mobileCartPage": 0,
+    "checkout": 0,
+    "mobileCheckout": 0,
+    "cartKind": "page",
+    "cart": "one item added, cart now holds 1; the cart icon now shows \"1\"",
+    "checkoutNote": null,
+    "checkoutShippingNote": null,
+    "cartPageNote": null,
+    "mobileCartPageNote": "mobile visit failed (Connection closed.)",
+    "mobileCheckoutNote": null,
+    "captureGaps": [
+     {
+      "area": "cart",
+      "device": "mobile",
+      "code": "cart_not_opened",
+      "note": "one item added, cart now holds 1; the cart icon now shows \"1\"; mobile visit failed (Connection closed.)"
+     },
+     {
+      "area": "checkout",
+      "device": "desktop",
+      "code": "not_run",
+      "note": ""
+     },
+     {
+      "area": "checkout",
+      "device": "mobile",
+      "code": "not_run",
+      "note": ""
+     }
+    ]
+   },
+   "stageMs": {
+    "launch": 2489,
+    "open.first": 8616,
+    "open.switch": 95,
+    "desktopOpen": 8822,
+    "d.scroll": 3859,
+    "d.footer": 534,
+    "d.facts": 320,
+    "d.tiles": 4918,
+    "d.gallery": 17,
+    "d.tabs": 2555,
+    "desktopCapture": 50812,
+    "desktopCart": 34264,
+    "mobileAndRest": 11
+   }
+  },
+  {
+   "id": "thesill",
+   "url": "https://thesill.com/products/plant-of-the-month-club-pet-friendly",
+   "theme": "Horizon (Dawn family); product sold out on 17 Dec",
+   "seconds": 113,
+   "diag": {
+    "cartView": false,
+    "mobileCartView": false,
+    "cartPage": 0,
+    "mobileCartPage": 0,
+    "checkout": 0,
+    "mobileCheckout": 0,
+    "cartKind": "none",
+    "cart": "one item added by clicking add to cart (cart count went up)",
+    "checkoutNote": "our browser: checkout did not load",
+    "checkoutShippingNote": null,
+    "cartPageNote": "cart page did not load",
+    "mobileCartPageNote": "mobile visit failed (Connection closed.)",
+    "mobileCheckoutNote": null,
+    "captureGaps": [
+     {
+      "area": "cart",
+      "device": "desktop",
+      "code": "timeout",
+      "note": "one item added by clicking add to cart (cart count went up); cart page did not load"
+     },
+     {
+      "area": "cart",
+      "device": "mobile",
+      "code": "cart_not_opened",
+      "note": "one item added by clicking add to cart (cart count went up); mobile visit failed (Connection closed.)"
+     },
+     {
+      "area": "checkout",
+      "device": "desktop",
+      "code": "timeout",
+      "note": "our browser: checkout did not load"
+     },
+     {
+      "area": "checkout",
+      "device": "mobile",
+      "code": "timeout",
+      "note": "our browser: checkout did not load"
+     }
+    ]
+   },
+   "stageMs": {
+    "launch": 2121,
+    "open.first": 12702,
+    "open.switch": 1,
+    "desktopOpen": 12712,
+    "d.scroll": 2555,
+    "d.footer": 412,
+    "d.facts": 277,
+    "d.tiles": 1884,
+    "d.gallery": 9,
+    "d.tabs": 9,
+    "desktopCapture": 65103,
+    "desktopCart": 25309,
+    "mobileAndRest": 4
+   }
+  },
+  {
+   "id": "ecoalf",
+   "url": "https://ecoalf.com/products/cale-t-shirt-woman-asteroid-aw25",
+   "theme": "Horizon (Dawn family)",
+   "seconds": 177,
+   "diag": {
+    "cartView": true,
+    "mobileCartView": false,
+    "cartPage": 1,
+    "mobileCartPage": 2,
+    "checkout": 0,
+    "mobileCheckout": 0,
+    "cartKind": "drawer",
+    "cart": "one item added, cart now holds 1; the cart icon now shows \"1\"",
+    "checkoutNote": "our browser: no checkout form found (/checkouts/cn/hWNKea80IbbaCZvDEkLiNbEZ/es-es); page says: Hubo un problema con nuestra pantalla de pago Actualiza esta p\u00e1gina o int\u00e9ntalo de nuevo en unos minutos Actualizar la p\u00e1gina Identificaci\u00f3n de solicitud: a6ef1",
+    "checkoutShippingNote": null,
+    "cartPageNote": null,
+    "mobileCartPageNote": null,
+    "mobileCheckoutNote": null,
+    "captureGaps": [
+     {
+      "area": "checkout",
+      "device": "desktop",
+      "code": "no_form",
+      "note": "our browser: no checkout form found (/checkouts/cn/hWNKea80IbbaCZvDEkLiNbEZ/es-es); page says: Hubo un problema con nuestra pantalla de pago Actualiza esta p\u00e1gina o int\u00e9ntalo de nuevo en unos minutos Actualizar la p\u00e1gina Identificaci\u00f3n de solicitud: a6ef1"
+     },
+     {
+      "area": "checkout",
+      "device": "mobile",
+      "code": "no_form",
+      "note": "our browser: no checkout form found (/checkouts/cn/hWNKea80IbbaCZvDEkLiNbEZ/es-es); page says: Hubo un problema con nuestra pantalla de pago Actualiza esta p\u00e1gina o int\u00e9ntalo de nuevo en unos minutos Actualizar la p\u00e1gina Identificaci\u00f3n de solicitud: a6ef1"
+     }
+    ]
+   },
+   "stageMs": {
+    "launch": 2063,
+    "open.first": 9612,
+    "open.switch": 1,
+    "desktopOpen": 9636,
+    "d.scroll": 2609,
+    "d.footer": 983,
+    "d.facts": 751,
+    "d.tiles": 386,
+    "d.gallery": 18,
+    "d.tabs": 41,
+    "desktopCapture": 47637,
+    "desktopCart": 34451,
+    "mobileAndRest": 76250
+   }
+  },
+  {
+   "id": "gigi-store",
+   "url": "https://gigi-store.be/products/laisse-lime",
+   "theme": "Impulse",
+   "seconds": 165,
+   "diag": {
+    "cartView": true,
+    "mobileCartView": true,
+    "cartPage": 1,
+    "mobileCartPage": 2,
+    "checkout": 0,
+    "mobileCheckout": 0,
+    "cartKind": "drawer",
+    "cart": "one item added, cart now holds 1; no number found next to the cart icon in the page code",
+    "checkoutNote": "our browser: no checkout form found (/checkouts/cn/hWNKeaIxKLDviAvkRVOxlNwZ/fr-be); page says: Un probl\u00e8me est survenu avec notre syst\u00e8me de paiement Actualisez cette page ou r\u00e9essayez dans quelques minutes Actualiser la page ID de la demande : a6ef223c8e",
+    "checkoutShippingNote": null,
+    "cartPageNote": null,
+    "mobileCartPageNote": null,
+    "mobileCheckoutNote": null,
+    "captureGaps": [
+     {
+      "area": "checkout",
+      "device": "desktop",
+      "code": "no_form",
+      "note": "our browser: no checkout form found (/checkouts/cn/hWNKeaIxKLDviAvkRVOxlNwZ/fr-be); page says: Un probl\u00e8me est survenu avec notre syst\u00e8me de paiement Actualisez cette page ou r\u00e9essayez dans quelques minutes Actualiser la page ID de la demande : a6ef223c8e"
+     },
+     {
+      "area": "checkout",
+      "device": "mobile",
+      "code": "no_form",
+      "note": "our browser: no checkout form found (/checkouts/cn/hWNKeaIxKLDviAvkRVOxlNwZ/fr-be); page says: Un probl\u00e8me est survenu avec notre syst\u00e8me de paiement Actualisez cette page ou r\u00e9essayez dans quelques minutes Actualiser la page ID de la demande : a6ef223c8e"
+     }
+    ]
+   },
+   "stageMs": {
+    "launch": 214,
+    "open.first": 8089,
+    "open.switch": 0,
+    "desktopOpen": 8097,
+    "d.scroll": 1958,
+    "d.footer": 291,
+    "d.facts": 67,
+    "d.tiles": 1195,
+    "d.gallery": 3,
+    "d.tabs": 9,
+    "desktopCapture": 47717,
+    "desktopCart": 46992,
+    "mobileAndRest": 58285
+   }
+  },
+  {
+   "id": "snocks",
+   "url": "https://snocks.com/products/ripp-tanktop-damen",
+   "theme": "Prestige-based (theme store id 855)",
+   "seconds": 229,
+   "diag": {
+    "cartView": true,
+    "mobileCartView": true,
+    "cartPage": 1,
+    "mobileCartPage": 2,
+    "checkout": 0,
+    "mobileCheckout": 0,
+    "cartKind": "drawer",
+    "cart": "one item added, cart now holds 1; the cart icon now shows \"1\"",
+    "checkoutNote": "our browser: no checkout form found (/checkouts/cn/hWNKeaD7RTSNW1avYBxmL0U7/de-de); page says: Es gab ein Problem mit unserem Checkout Aktualisiere diese Seite oder versuche es in ein paar Minuten noch einmal Seite neu laden Anfrage-ID: a6ef23071930284f",
+    "checkoutShippingNote": null,
+    "cartPageNote": null,
+    "mobileCartPageNote": null,
+    "mobileCheckoutNote": null,
+    "captureGaps": [
+     {
+      "area": "checkout",
+      "device": "desktop",
+      "code": "no_form",
+      "note": "our browser: no checkout form found (/checkouts/cn/hWNKeaD7RTSNW1avYBxmL0U7/de-de); page says: Es gab ein Problem mit unserem Checkout Aktualisiere diese Seite oder versuche es in ein paar Minuten noch einmal Seite neu laden Anfrage-ID: a6ef23071930284f"
+     },
+     {
+      "area": "checkout",
+      "device": "mobile",
+      "code": "no_form",
+      "note": "our browser: no checkout form found (/checkouts/cn/hWNKeaD7RTSNW1avYBxmL0U7/de-de); page says: Es gab ein Problem mit unserem Checkout Aktualisiere diese Seite oder versuche es in ein paar Minuten noch einmal Seite neu laden Anfrage-ID: a6ef23071930284f"
+     }
+    ]
+   },
+   "stageMs": {
+    "launch": 207,
+    "open.first": 8865,
+    "open.switch": 2,
+    "desktopOpen": 8877,
+    "d.scroll": 8608,
+    "d.footer": 4068,
+    "d.facts": 141,
+    "d.tiles": 2889,
+    "d.gallery": 38,
+    "d.tabs": 56,
+    "desktopCapture": 60583,
+    "desktopCart": 52158,
+    "mobileAndRest": 91113
+   }
+  },
+  {
+   "id": "brightland",
+   "url": "https://brightland.co/products/feast-sage-parsley-thyme-olive-oil",
+   "theme": "Impact (Prestige's maker)",
+   "seconds": 210,
+   "diag": {
+    "cartView": true,
+    "mobileCartView": true,
+    "cartPage": 0,
+    "mobileCartPage": 0,
+    "checkout": 3,
+    "mobileCheckout": 0,
+    "cartKind": "drawer",
+    "cart": "one item added (another product: the one scanned is sold out), cart now holds 1; the cart icon now shows \"1\"",
+    "checkoutNote": null,
+    "checkoutShippingNote": null,
+    "cartPageNote": "no cart page (/cart goes to /)",
+    "mobileCartPageNote": "no cart page (/cart goes to /)",
+    "mobileCheckoutNote": "our browser: the checkout refused our automated visit (bot check or error page); page says: There was a problem with our checkout Refresh this page or try again in a few minutes Refresh Page Request ID: a6ef2666daff76ea",
+    "captureGaps": [
+     {
+      "area": "checkout",
+      "device": "mobile",
+      "code": "blocked",
+      "note": "our browser: the checkout refused our automated visit (bot check or error page); page says: There was a problem with our checkout Refresh this page or try again in a few minutes Refresh Page Request ID: a6ef2666daff76ea"
+     }
+    ]
+   },
+   "stageMs": {
+    "launch": 162,
+    "open.first": 8543,
+    "open.switch": 1,
+    "desktopOpen": 8555,
+    "d.scroll": 2388,
+    "d.footer": 341,
+    "d.facts": 95,
+    "d.tiles": 1740,
+    "d.gallery": 26,
+    "d.tabs": 656,
+    "desktopCapture": 54760,
+    "desktopCart": 49528,
+    "mobileAndRest": 90731
+   }
+  },
+  {
+   "id": "cafedesguerriers",
+   "url": "https://cafedesguerriers.fr/products/pack-decouverte",
+   "theme": "Impact (Prestige's maker)",
+   "seconds": 214,
+   "diag": {
+    "cartView": true,
+    "mobileCartView": true,
+    "cartPage": 1,
+    "mobileCartPage": 2,
+    "checkout": 0,
+    "mobileCheckout": 0,
+    "cartKind": "drawer",
+    "cart": "one item added, cart now holds 1; the cart icon now shows \"1\"",
+    "checkoutNote": "our browser: took too long (scan time limit reached)",
+    "checkoutShippingNote": null,
+    "cartPageNote": null,
+    "mobileCartPageNote": null,
+    "mobileCheckoutNote": null,
+    "captureGaps": [
+     {
+      "area": "checkout",
+      "device": "desktop",
+      "code": "timeout",
+      "note": "our browser: took too long (scan time limit reached)"
+     },
+     {
+      "area": "checkout",
+      "device": "mobile",
+      "code": "timeout",
+      "note": "our browser: took too long (scan time limit reached)"
+     }
+    ]
+   },
+   "stageMs": {
+    "launch": 217,
+    "open.first": 9630,
+    "open.switch": 0,
+    "desktopOpen": 9634,
+    "d.scroll": 3049,
+    "d.footer": 286,
+    "d.facts": 43,
+    "d.tiles": 1498,
+    "d.gallery": 3,
+    "d.tabs": 1133,
+    "desktopCapture": 43275,
+    "desktopCart": 88121,
+    "mobileAndRest": 65867
+   }
+  },
+  {
+   "id": "beardbrand",
+   "url": "https://beardbrand.com/products/bold-fortune-classic-beard-bundle",
+   "theme": "Split",
+   "seconds": 245,
+   "diag": {
+    "cartView": false,
+    "mobileCartView": false,
+    "cartPage": 1,
+    "mobileCartPage": 2,
+    "checkout": 0,
+    "mobileCheckout": 0,
+    "cartKind": "none",
+    "cart": "one item added, cart now holds 1; the cart icon now shows \"1\"",
+    "checkoutNote": "our browser: took too long (scan time limit reached)",
+    "checkoutShippingNote": null,
+    "cartPageNote": null,
+    "mobileCartPageNote": null,
+    "mobileCheckoutNote": null,
+    "captureGaps": [
+     {
+      "area": "checkout",
+      "device": "desktop",
+      "code": "timeout",
+      "note": "our browser: took too long (scan time limit reached)"
+     },
+     {
+      "area": "checkout",
+      "device": "mobile",
+      "code": "timeout",
+      "note": "our browser: took too long (scan time limit reached)"
+     }
+    ]
+   },
+   "stageMs": {
+    "launch": 162,
+    "open.first": 8363,
+    "open.switch": 1,
+    "desktopOpen": 8367,
+    "d.scroll": 2778,
+    "d.footer": 335,
+    "d.facts": 81,
+    "d.tiles": 1603,
+    "d.gallery": 5,
+    "d.tabs": 585,
+    "desktopCapture": 38848,
+    "desktopCart": 109155,
+    "mobileAndRest": 82615
+   }
+  },
+  {
+   "id": "nuori",
+   "url": "https://nuori.com/products/the-at-home-facial-kit",
+   "theme": "Vessel",
+   "seconds": 287,
+   "diag": {
+    "cartView": true,
+    "mobileCartView": false,
+    "cartPage": 1,
+    "mobileCartPage": 0,
+    "checkout": 0,
+    "mobileCheckout": 0,
+    "cartKind": "drawer",
+    "cart": "one item added by clicking add to cart (store confirmed the item)",
+    "checkoutNote": "our browser: took too long (scan time limit reached)",
+    "checkoutShippingNote": null,
+    "cartPageNote": null,
+    "mobileCartPageNote": "mobile visit took too long (scan time limit reached)",
+    "mobileCheckoutNote": "mobile visit took too long (scan time limit reached)",
+    "captureGaps": [
+     {
+      "area": "cart",
+      "device": "mobile",
+      "code": "timeout",
+      "note": "one item added by clicking add to cart (store confirmed the item); mobile visit took too long (scan time limit reached)"
+     },
+     {
+      "area": "checkout",
+      "device": "desktop",
+      "code": "timeout",
+      "note": "our browser: took too long (scan time limit reached)"
+     },
+     {
+      "area": "checkout",
+      "device": "mobile",
+      "code": "timeout",
+      "note": "our browser: took too long (scan time limit reached)"
+     }
+    ]
+   },
+   "stageMs": {
+    "launch": 168,
+    "open.first": 9235,
+    "open.switch": 4871,
+    "open.reload": 2,
+    "desktopOpen": 14117,
+    "d.scroll": 2968,
+    "d.footer": 312,
+    "d.facts": 177,
+    "d.tiles": 1908,
+    "d.gallery": 9,
+    "d.tabs": 14,
+    "desktopCapture": 41286,
+    "desktopCart": 219091,
+    "mobileAndRest": 6001
+   }
+  },
+  {
+   "id": "packagefreeshop",
+   "url": "https://packagefreeshop.com/products/multi-purpose-cleaning-spray-1",
+   "theme": "Pitch",
+   "seconds": 301,
+   "error": "504 An error occurred with your deployment\n\nFUNCTION_INVOCATION_TIMEOUT\n\nbom1::vfktk-1798110642689-47f460a9ee44\n"
+  },
+  {
+   "id": "helmboots",
+   "url": "https://helmboots.com/products/the-knox-black",
+   "theme": "Nimbus",
+   "seconds": 90,
+   "diag": {
+    "cartView": true,
+    "mobileCartView": false,
+    "cartPage": 0,
+    "mobileCartPage": 0,
+    "checkout": 0,
+    "mobileCheckout": 0,
+    "cartKind": "drawer",
+    "cart": "one item added, cart now holds 1; the cart icon now shows \"1\"",
+    "checkoutNote": "our browser: checkout did not load",
+    "checkoutShippingNote": null,
+    "cartPageNote": "cart page did not load",
+    "mobileCartPageNote": "mobile visit failed (Connection closed.)",
+    "mobileCheckoutNote": null,
+    "captureGaps": [
+     {
+      "area": "cart",
+      "device": "mobile",
+      "code": "cart_not_opened",
+      "note": "one item added, cart now holds 1; the cart icon now shows \"1\"; mobile visit failed (Connection closed.)"
+     },
+     {
+      "area": "checkout",
+      "device": "desktop",
+      "code": "timeout",
+      "note": "our browser: checkout did not load"
+     },
+     {
+      "area": "checkout",
+      "device": "mobile",
+      "code": "timeout",
+      "note": "our browser: checkout did not load"
+     }
+    ]
+   },
+   "stageMs": {
+    "launch": 177,
+    "open.first": 9516,
+    "open.switch": 1,
+    "desktopOpen": 9520,
+    "d.scroll": 1882,
+    "d.footer": 304,
+    "d.facts": 58,
+    "d.tiles": 1336,
+    "d.gallery": 17,
+    "d.tabs": 1124,
+    "desktopCapture": 49054,
+    "desktopCart": 26280,
+    "mobileAndRest": 1
+   }
+  },
+  {
+   "id": "tiege",
+   "url": "https://tiege.com/products/deo-copy",
+   "theme": "Broadcast",
+   "seconds": 33,
+   "error": "422 {\"error\":\"This link redirects away from the product page (the product may be gone). Try another product URL.\",\"code\":\"redirected\"}"
+  },
+  {
+   "id": "esteden",
+   "url": "https://esteden.be/products/mobitec-rennes-table-rennes-hetre-chene-ou-noyer-sans-allonge",
+   "theme": "Ecomus",
+   "seconds": 270,
+   "diag": {
+    "cartView": true,
+    "mobileCartView": false,
+    "cartPage": 1,
+    "mobileCartPage": 0,
+    "checkout": 0,
+    "mobileCheckout": 0,
+    "cartKind": "drawer",
+    "cart": "one item added, cart now holds 1; the cart icon now shows \"1\"",
+    "checkoutNote": "our browser: no checkout form found (/checkouts/cn/hWNKebGdNZfMwTjfEPFp6hWt/fr-be); page says: Un probl\u00e8me est survenu avec notre syst\u00e8me de paiement Actualisez cette page ou r\u00e9essayez dans quelques minutes Actualiser la page ID de la demande : a6ef30067e",
+    "checkoutShippingNote": null,
+    "cartPageNote": null,
+    "mobileCartPageNote": "mobile visit took too long (scan time limit reached)",
+    "mobileCheckoutNote": "mobile visit took too long (scan time limit reached)",
+    "captureGaps": [
+     {
+      "area": "cart",
+      "device": "mobile",
+      "code": "timeout",
+      "note": "one item added, cart now holds 1; the cart icon now shows \"1\"; mobile visit took too long (scan time limit reached)"
+     },
+     {
+      "area": "checkout",
+      "device": "desktop",
+      "code": "no_form",
+      "note": "our browser: no checkout form found (/checkouts/cn/hWNKebGdNZfMwTjfEPFp6hWt/fr-be); page says: Un probl\u00e8me est survenu avec notre syst\u00e8me de paiement Actualisez cette page ou r\u00e9essayez dans quelques minutes Actualiser la page ID de la demande : a6ef30067e"
+     },
+     {
+      "area": "checkout",
+      "device": "mobile",
+      "code": "no_form",
+      "note": "our browser: no checkout form found (/checkouts/cn/hWNKebGdNZfMwTjfEPFp6hWt/fr-be); page says: Un probl\u00e8me est survenu avec notre syst\u00e8me de paiement Actualisez cette page ou r\u00e9essayez dans quelques minutes Actualiser la page ID de la demande : a6ef30067e"
+     }
+    ]
+   },
+   "stageMs": {
+    "launch": 141,
+    "open.first": 9453,
+    "open.switch": 1,
+    "desktopOpen": 9457,
+    "d.scroll": 1885,
+    "d.footer": 295,
+    "d.facts": 56,
+    "d.tiles": 1535,
+    "d.gallery": 5,
+    "d.tabs": 6,
+    "desktopCapture": 49612,
+    "desktopCart": 41208,
+    "mobileAndRest": 165800
+   }
+  },
+  {
+   "id": "cornhole",
+   "url": "https://cornhole.dk/products/cornio-gym-cornhole-traeningsspil",
+   "theme": "custom",
+   "seconds": 186,
+   "diag": {
+    "cartView": true,
+    "mobileCartView": true,
+    "cartPage": 1,
+    "mobileCartPage": 2,
+    "checkout": 0,
+    "mobileCheckout": 0,
+    "cartKind": "drawer",
+    "cart": "one item added, cart now holds 1; the cart icon now shows \"1\"",
+    "checkoutNote": "our browser: no checkout form found (/checkouts/cn/hWNKebJQ7dnBp1r2u7pPAALb/da-dk); page says: Der opstod et problem med vores betalingsproces Opdater siden, eller pr\u00f8v igen om et par minutter Opdater siden Anmodnings-id: a6ef30af4941dccc",
+    "checkoutShippingNote": null,
+    "cartPageNote": null,
+    "mobileCartPageNote": null,
+    "mobileCheckoutNote": null,
+    "captureGaps": [
+     {
+      "area": "checkout",
+      "device": "desktop",
+      "code": "no_form",
+      "note": "our browser: no checkout form found (/checkouts/cn/hWNKebJQ7dnBp1r2u7pPAALb/da-dk); page says: Der opstod et problem med vores betalingsproces Opdater siden, eller pr\u00f8v igen om et par minutter Opdater siden Anmodnings-id: a6ef30af4941dccc"
+     },
+     {
+      "area": "checkout",
+      "device": "mobile",
+      "code": "no_form",
+      "note": "our browser: no checkout form found (/checkouts/cn/hWNKebJQ7dnBp1r2u7pPAALb/da-dk); page says: Der opstod et problem med vores betalingsproces Opdater siden, eller pr\u00f8v igen om et par minutter Opdater siden Anmodnings-id: a6ef30af4941dccc"
+     }
+    ]
+   },
+   "stageMs": {
+    "launch": 147,
+    "open.first": 8840,
+    "open.switch": 0,
+    "desktopOpen": 8853,
+    "d.scroll": 2899,
+    "d.footer": 329,
+    "d.facts": 63,
+    "d.tiles": 1756,
+    "d.gallery": 3,
+    "d.tabs": 10,
+    "desktopCapture": 46469,
+    "desktopCart": 41344,
+    "mobileAndRest": 83874
+   }
+  },
+  {
+   "id": "kettleandfire",
+   "url": "https://kettleandfire.com/products/glossy-mug-11oz",
+   "theme": "custom",
+   "seconds": 174,
+   "diag": {
+    "cartView": true,
+    "mobileCartView": true,
+    "cartPage": 1,
+    "mobileCartPage": 2,
+    "checkout": 0,
+    "mobileCheckout": 0,
+    "cartKind": "drawer",
+    "cart": "one item added, cart now holds 1; the cart icon now shows \"12\"",
+    "checkoutNote": "our browser: the checkout refused our automated visit (bot check or error page); page says: There was a problem with our checkout Refresh this page or try again in a few minutes Refresh Page Request ID: a6ef331b6ad5d3a5",
+    "checkoutShippingNote": null,
+    "cartPageNote": null,
+    "mobileCartPageNote": null,
+    "mobileCheckoutNote": null,
+    "captureGaps": [
+     {
+      "area": "checkout",
+      "device": "desktop",
+      "code": "blocked",
+      "note": "our browser: the checkout refused our automated visit (bot check or error page); page says: There was a problem with our checkout Refresh this page or try again in a few minutes Refresh Page Request ID: a6ef331b6ad5d3a5"
+     },
+     {
+      "area": "checkout",
+      "device": "mobile",
+      "code": "blocked",
+      "note": "our browser: the checkout refused our automated visit (bot check or error page); page says: There was a problem with our checkout Refresh this page or try again in a few minutes Refresh Page Request ID: a6ef331b6ad5d3a5"
+     }
+    ]
+   },
+   "stageMs": {
+    "launch": 354,
+    "open.first": 7774,
+    "open.switch": 1,
+    "desktopOpen": 7780,
+    "d.scroll": 2050,
+    "d.footer": 331,
+    "d.facts": 54,
+    "d.tiles": 1384,
+    "d.gallery": 8,
+    "d.tabs": 11,
+    "desktopCapture": 43326,
+    "desktopCart": 58498,
+    "mobileAndRest": 58907
+   }
+  },
+  {
+   "id": "partakefoods",
+   "url": "https://partakefoods.com/products/girl-scouts-sparkables",
+   "theme": "custom",
+   "seconds": 90,
+   "diag": {
+    "cartView": true,
+    "mobileCartView": false,
+    "cartPage": 1,
+    "mobileCartPage": 0,
+    "checkout": 0,
+    "mobileCheckout": 0,
+    "cartKind": "drawer",
+    "cart": "one item added, cart now holds 1; the cart icon now shows \"1\"",
+    "checkoutNote": null,
+    "checkoutShippingNote": null,
+    "cartPageNote": null,
+    "mobileCartPageNote": "mobile visit failed (Connection closed.)",
+    "mobileCheckoutNote": null,
+    "captureGaps": [
+     {
+      "area": "cart",
+      "device": "mobile",
+      "code": "cart_not_opened",
+      "note": "one item added, cart now holds 1; the cart icon now shows \"1\"; mobile visit failed (Connection closed.)"
+     },
+     {
+      "area": "checkout",
+      "device": "desktop",
+      "code": "not_run",
+      "note": ""
+     },
+     {
+      "area": "checkout",
+      "device": "mobile",
+      "code": "not_run",
+      "note": ""
+     }
+    ]
+   },
+   "stageMs": {
+    "launch": 185,
+    "open.first": 8572,
+    "open.switch": 0,
+    "desktopOpen": 8590,
+    "d.scroll": 2031,
+    "d.footer": 305,
+    "d.facts": 42,
+    "d.tiles": 1685,
+    "d.gallery": 2,
+    "d.tabs": 1224,
+    "desktopCapture": 34837,
+    "desktopCart": 40673,
+    "mobileAndRest": 2
+   }
+  },
+  {
+   "id": "ohpolly",
+   "url": "https://ohpolly.com/products/vianne-embellished-satin-heeled-mule-in-gold",
+   "theme": "custom",
+   "seconds": 271,
+   "diag": {
+    "cartView": true,
+    "mobileCartView": false,
+    "cartPage": 1,
+    "mobileCartPage": 0,
+    "checkout": 0,
+    "mobileCheckout": 0,
+    "cartKind": "drawer",
+    "cart": "one item added, cart now holds 1; the cart icon now shows \"1\"",
+    "checkoutNote": "our browser: took too long (scan time limit reached)",
+    "checkoutShippingNote": null,
+    "cartPageNote": null,
+    "mobileCartPageNote": "mobile visit took too long (scan time limit reached)",
+    "mobileCheckoutNote": "mobile visit took too long (scan time limit reached)",
+    "captureGaps": [
+     {
+      "area": "cart",
+      "device": "mobile",
+      "code": "timeout",
+      "note": "one item added, cart now holds 1; the cart icon now shows \"1\"; mobile visit took too long (scan time limit reached)"
+     },
+     {
+      "area": "checkout",
+      "device": "desktop",
+      "code": "timeout",
+      "note": "our browser: took too long (scan time limit reached)"
+     },
+     {
+      "area": "checkout",
+      "device": "mobile",
+      "code": "timeout",
+      "note": "our browser: took too long (scan time limit reached)"
+     }
+    ]
+   },
+   "stageMs": {
+    "launch": 178,
+    "open.first": 10808,
+    "open.switch": 9218,
+    "open.reload": 149,
+    "desktopOpen": 20298,
+    "d.scroll": 5045,
+    "d.footer": 460,
+    "d.facts": 176,
+    "d.tiles": 1991,
+    "d.gallery": 12,
+    "d.tabs": 29,
+    "desktopCapture": 54005,
+    "desktopCart": 93766,
+    "mobileAndRest": 94041
+   }
+  },
+  {
+   "id": "yellowleafhammocks",
+   "url": "https://yellowleafhammocks.com/products/hammock-yacht",
+   "theme": "custom",
+   "seconds": 301,
+   "error": "504 An error occurred with your deployment\n\nFUNCTION_INVOCATION_TIMEOUT\n\nbom1::plqx9-1798111117044-8c843f6fe775\n"
+  },
+  {
+   "id": "tiptoe",
+   "url": "https://tiptoe.fr/products/table-ronde-new-modern-noyer-eco-certifie",
+   "theme": "custom",
+   "seconds": 21,
+   "error": "422 {\"error\":\"We couldn't read this page: it kept reloading or blocked our visit. Try again, or try another product URL.\",\"code\":\"unreachable\"}"
+  },
+  {
+   "id": "gymshark",
+   "url": "https://gymshark.com/products/gymshark-storm-seamless-leggings-leggings-purple-aw26",
+   "theme": "custom (GS2)",
+   "seconds": 301,
+   "error": "504 An error occurred with your deployment\n\nFUNCTION_INVOCATION_TIMEOUT\n\nbom1::njx4f-1798111156832-6c86a1244da7\n"
+  }
+ ]
+}
